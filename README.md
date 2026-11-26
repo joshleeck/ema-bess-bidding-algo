@@ -97,5 +97,3 @@ The hypothetical battery is **100 MW / 100 MWh**. Because dispatch and SOC are u
 ## Disclaimer
 
 This project uses a hypothetical dataset provided by EMA solely for the purposes of the competition. Refer to EMA's competition paper for the prevailing terms and conditions.
-
-*Add a license of your choice (for example MIT), or note that the code is shared for competition purposes only.*
