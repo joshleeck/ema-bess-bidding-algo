@@ -13,15 +13,10 @@ A bidding algorithm for a hypothetical **100 MW / 100 MWh Battery Energy Storage
 
 1. [Overview](#overview)
 2. [Repository Structure](#repository-structure)
-3. [Setup](#setup)
-4. [Data](#data)
-5. [Usage](#usage)
-6. [Strategy Description](#strategy-description)
-7. [Timing and No-Lookahead Compliance](#timing-and-no-lookahead-compliance)
-8. [BESS Operating Constraints](#bess-operating-constraints)
-9. [Automation vs Human Intervention](#automation-vs-human-intervention)
-10. [Reproducibility](#reproducibility)
-11. [Submission Checklist](#submission-checklist)
+3. [Data](#data)
+4. [Strategy Description](#strategy-description)
+5. [Timing and No-Lookahead Compliance](#timing-and-no-lookahead-compliance)
+6. [BESS Operating Constraints](#bess-operating-constraints)
 
 ---
 
@@ -60,19 +55,6 @@ The competition dataset spans five months:
 │   └── BESS_Competition_Template.xlsx   # Final bidding schedules
 └── docs/
     └── strategy.md           # Extended strategy write-up (optional)
-```
-
-## Setup
-
-**Requirements:** Python 3.x (or R), plus the packages listed in `requirements.txt`.
-
-```bash
-git clone <repository-url>
-cd <repository-name>
-
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
 ```
 
 ## Data
