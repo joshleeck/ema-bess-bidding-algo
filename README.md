@@ -13,10 +13,11 @@ A bidding algorithm for a hypothetical **100 MW / 100 MWh Battery Energy Storage
 
 1. [Overview](#overview)
 2. [Repository Structure](#repository-structure)
-3. [Data](#data)
-4. [Strategy Description](#strategy-description)
-5. [Timing and No-Lookahead Compliance](#timing-and-no-lookahead-compliance)
-6. [BESS Operating Constraints](#bess-operating-constraints)
+3. [Setup](#setup)
+4. [Data](#data)
+5. [Strategy Description](#strategy-description)
+6. [Timing and No-Lookahead Compliance](#timing-and-no-lookahead-compliance)
+7. [BESS Operating Constraints](#bess-operating-constraints)
 
 ---
 
@@ -56,6 +57,21 @@ The competition dataset spans five months:
 └── docs/
     └── strategy.md           # Extended strategy write-up (optional)
 ```
+
+## Setup
+
+Python 3.12 (pinned in `.python-version`), with dependencies pinned in `requirements.txt`. We use [uv](https://docs.astral.sh/uv/) locally; `pip install -r requirements.txt` in any Python 3.12 virtual environment works too.
+
+```bash
+uv venv                               # create .venv (Python 3.12)
+uv pip install -r requirements.txt    # install pinned dependencies
+
+# unpack the EMA datasets into data/raw/ (not committed)
+unzip Phase_1_Competition_Training_Datasets.zip -d data/raw
+unzip Phase_1_Competition_Test_Dataset.zip -d data/raw
+```
+
+Run scripts with `uv run python <script>`. For notebooks, select `.venv` as the kernel in VS Code or Jupyter.
 
 ## Data
 

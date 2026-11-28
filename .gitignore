@@ -1,0 +1,7 @@
+# EMA-provided data stays local (README "Data" section; hackathon T&C para 21)
+data/raw/
+
+.ipynb_checkpoints/
+
+# local Python environment (uv venv)
+.venv/
