@@ -5,3 +5,7 @@ data/raw/
 
 # local Python environment (uv venv)
 .venv/
+
+# Python and pytest caches
+__pycache__/
+.pytest_cache/

@@ -4,7 +4,11 @@
 numpy==2.5.5
 pandas==3.1.1
 openpyxl==3.1.5      # read/write the .xlsx bid submission template
+scipy==1.18.1        # linear programs: the perfect-foresight upper bound (later, market clearing)
 
 # notebooks (exploration only)
 matplotlib==3.11.2
 ipykernel==7.4.0     # lets VS Code / Jupyter run the notebooks in this environment
+
+# tests (run with: uv run pytest)
+pytest==9.2.0

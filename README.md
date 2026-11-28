@@ -36,26 +36,37 @@ The competition dataset spans five months:
 
 ## Repository Structure
 
-> To be updated.
+Items marked *(planned)* don't exist yet.
 
 ```
 .
 ├── README.md
-├── requirements.txt          # Python dependencies (or renv.lock / DESCRIPTION for R)
+├── requirements.txt          # pinned Python dependencies
+├── pytest.ini                # test settings (run the tests with: uv run pytest)
 ├── data/
-│   ├── raw/                  # EMA-provided files (NOT committed, see Data)
-│   └── processed/            # Derived features / intermediate files
+│   ├── Phase_1_*.zip         # EMA datasets as received (unzip into raw/, see Setup)
+│   ├── BESS_Competition_Template.xlsx   # EMA's bid submission template
+│   └── raw/                  # unzipped EMA files (NOT committed, see Data)
+├── notebooks/
+│   ├── 01_objective_and_data.ipynb      # what the competition asks for, and the data
+│   └── 02_backtest_m0.ipynb             # backtest harness check and reference strategies
 ├── src/
-│   ├── data_loading.py       # Load/validate EMA datasets; merge Part 1 + Part 2 offer stacks
-│   ├── features.py           # Feature engineering (timing-safe)
-│   ├── model.py              # Price / clearing outcome estimation
-│   ├── bidding.py            # Price-quantity bid construction per product
-│   ├── constraints.py        # BESS power / energy / SOC handling
-│   └── run.py                # Entry point: produces the submission workbook
+│   ├── timing.py             # trading periods (48 a day, SGT)
+│   ├── battery.py            # BESS parameters and SOC arithmetic
+│   ├── bids.py               # the bid table: offer-rule checks, template layout
+│   ├── data_loading.py       # read the EMA files
+│   ├── clearing.py           # backtest: clear our bids against market prices
+│   ├── backtest.py           # backtest: check bids -> clear -> deliver within SOC -> revenue
+│   ├── reference_strategies.py  # simple strategies and the perfect-foresight upper bound
+│   ├── features.py           # (planned) feature engineering (timing-safe)
+│   ├── model.py              # (planned) price / clearing outcome estimation
+│   ├── bidding.py            # (planned) our bidding strategy
+│   └── run.py                # (planned) entry point: produces the submission workbook
+├── tests/                    # unit tests on hand-worked examples, including RC383's
 ├── output/
-│   └── BESS_Competition_Template.xlsx   # Final bidding schedules
+│   └── BESS_Competition_Template.xlsx   # (planned) final bidding schedules
 └── docs/
-    └── strategy.md           # Extended strategy write-up (optional)
+    └── strategy.md           # (planned, optional) extended strategy write-up
 ```
 
 ## Setup
@@ -67,8 +78,10 @@ uv venv                               # create .venv (Python 3.12)
 uv pip install -r requirements.txt    # install pinned dependencies
 
 # unpack the EMA datasets into data/raw/ (not committed)
-unzip Phase_1_Competition_Training_Datasets.zip -d data/raw
-unzip Phase_1_Competition_Test_Dataset.zip -d data/raw
+unzip data/Phase_1_Competition_Training_Datasets.zip -d data/raw
+unzip data/Phase_1_Competition_Test_Dataset.zip -d data/raw
+
+uv run pytest                         # run the tests
 ```
 
 Run scripts with `uv run python <script>`. For notebooks, select `.venv` as the kernel in VS Code or Jupyter.
