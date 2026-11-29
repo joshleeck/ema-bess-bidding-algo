@@ -44,9 +44,9 @@ Items marked *(planned)* don't exist yet.
 ├── requirements.txt          # pinned Python dependencies
 ├── pytest.ini                # test settings (run the tests with: uv run pytest)
 ├── data/
-│   ├── Phase_1_*.zip         # EMA datasets as received (unzip into raw/, see Setup)
+│   ├── Phase_1_*.zip         # an earlier repack of EMA's datasets (not read by the code, see Data)
 │   ├── BESS_Competition_Template.xlsx   # EMA's bid submission template
-│   └── raw/                  # unzipped EMA files (NOT committed, see Data)
+│   └── raw/                  # EMA's three dataset zips, unzipped in place (NOT committed, see Data)
 ├── notebooks/
 │   ├── 01_objective_and_data.ipynb      # what the competition asks for, and the data
 │   └── 02_backtest_m0.ipynb             # backtest harness check and reference strategies
@@ -77,9 +77,10 @@ Python 3.12 (pinned in `.python-version`), with dependencies pinned in `requirem
 uv venv                               # create .venv (Python 3.12)
 uv pip install -r requirements.txt    # install pinned dependencies
 
-# unpack the EMA datasets into data/raw/ (not committed)
-unzip data/Phase_1_Competition_Training_Datasets.zip -d data/raw
-unzip data/Phase_1_Competition_Test_Dataset.zip -d data/raw
+# put EMA's three dataset zips in data/raw/ (not committed), then unzip them there
+unzip "data/raw/(Part 1) Phase_1_Competition_Training_Datasets.zip" -d data/raw
+unzip "data/raw/(Part 2) Phase_1_Competition_Training_Datasets.zip" -d data/raw
+unzip data/raw/Phase_1_Competition_Test_Dataset.zip -d data/raw
 
 uv run pytest                         # run the tests
 ```
@@ -88,9 +89,17 @@ Run scripts with `uv run python <script>`. For notebooks, select `.venv` as the 
 
 ## Data
 
-| First part of the training dataset, the one-month test dataset, and the bidding submission template (`BESS_Competition_Template.xlsx`)  |
+The code reads EMA's three dataset zips as EMA sent them. They are not committed: put them in `data/raw/`, which git ignores, and unzip them there (Setup). `src/data_loading.py` holds the paths, with EMA's own folder and file names.
 
-The delayed historical offer stack training data is split across two parts. **The Part 1 and Part 2 offer stack files must be combined to form the complete four-month training dataset** before developing and validating the algorithm. This is done in `src/data_loading.py`.
+| Zip | What's in it |
+|---|---|
+| `(Part 1) Phase_1_Competition_Training_Datasets.zip` | Jul–Oct clearing prices and pre-dispatch forecasts; offer stacks part 1 (3 Jun – 3 Aug) |
+| `(Part 2) Phase_1_Competition_Training_Datasets.zip` | offer stacks part 2 (3 Aug – 3 Oct) |
+| `Phase_1_Competition_Test_Dataset.zip` | November pre-dispatch forecasts; offer stacks for 4 Oct – 2 Nov |
+
+The `data/Phase_1_*.zip` files in git are an earlier repack of the same data. The code doesn't read them: their folder and file names differ from EMA's, and the repack's Part 1 offer stacks were re-saved (`0.0` written as `0`; the values are unchanged).
+
+The delayed historical offer stack training data is split across two parts. **The Part 1 and Part 2 offer stack files must be combined to form the complete four-month training dataset** before developing and validating the algorithm. This is done in `src/data_loading.py` *(planned; notebook 01 does it for now)*.
 
 ## Strategy Description
 

@@ -1,8 +1,7 @@
 """Read the EMA competition files.
 
-The EMA files go in data/raw/ (see README, Setup). File names differ slightly between EMA's emails and
-our zips (e.g. "(Part 1)training_market_clearing_prices.csv" vs "training_market_clearing_prices.csv"),
-so files are found by the end of their name.
+EMA's three dataset zips go in data/raw/ as received (not committed) and are unzipped there (README,
+Setup). So the paths below are EMA's own folder and file names, spaces and brackets included.
 """
 
 from pathlib import Path
@@ -12,17 +11,20 @@ import pandas as pd
 from src import timing
 
 DATA = Path(__file__).resolve().parent.parent / "data"
-TRAINING = DATA / "raw" / "Phase_1_Competition_Training_Datasets"
 TEMPLATE = DATA / "BESS_Competition_Template.xlsx"
 
-
-def find_file(folder, name_ending):
-    """The one file in `folder` whose name ends with `name_ending`."""
-    matches = list(folder.glob(f"*{name_ending}"))
-    if len(matches) != 1:
-        raise FileNotFoundError(f"expected one file ending in {name_ending!r} in {folder}, "
-                                f"found {len(matches)} (unzip the EMA data first, see README)")
-    return matches[0]
+# EMA's files. The Part 1 zip also holds the Jul-Oct prices and forecasts; only the offer stacks are
+# split across the two parts.
+RAW = DATA / "raw"
+PART_1 = RAW / "(Part 1) Phase_1_Competition_Training_Datasets"
+PART_2 = RAW / "(Part 2) Phase_1_Competition_Training_Datasets"
+TEST = RAW / "Phase_1_Competition_Test_Dataset"
+TRAINING_PRICES = PART_1 / "training_market_clearing_prices.csv"
+TRAINING_FORECASTS = PART_1 / "training_pre_dispatch_forecasts.csv"
+TRAINING_STACKS_PART_1 = PART_1 / "(Part 1) training_offer_stacks_with_delay.csv"
+TRAINING_STACKS_PART_2 = PART_2 / "(Part 2)training_offer_stacks_with_delay.csv"  # no space after "(Part 2)"
+TEST_FORECASTS = TEST / "november_pre_dispatch_forecasts.csv"
+TEST_STACKS = TEST / "testing_delayed_offer_stacks.csv"
 
 
 def load_prices():
@@ -31,8 +33,7 @@ def load_prices():
     The four price columns are renamed energy_price, primary_price, contingency_price and
     regulation_price. Energy is in $/MWh; the reserve prices are $ per MW of capacity held per hour.
     """
-    path = find_file(TRAINING, "training_market_clearing_prices.csv")
-    prices = pd.read_csv(path, parse_dates=["period_sgt"])
+    prices = pd.read_csv(TRAINING_PRICES, parse_dates=["period_sgt"])
     prices["period_sgt"] = prices["period_sgt"].dt.tz_convert(timing.TZ)
     prices = prices.rename(columns={
         "energy_price_sgd_mwh": "energy_price",
