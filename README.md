@@ -13,10 +13,11 @@ A bidding algorithm for a hypothetical **100 MW / 100 MWh Battery Energy Storage
 
 1. [Overview](#overview)
 2. [Repository Structure](#repository-structure)
-3. [Data](#data)
-4. [Strategy Description](#strategy-description)
-5. [Timing and No-Lookahead Compliance](#timing-and-no-lookahead-compliance)
-6. [BESS Operating Constraints](#bess-operating-constraints)
+3. [Setup](#setup)
+4. [Data](#data)
+5. [Strategy Description](#strategy-description)
+6. [Timing and No-Lookahead Compliance](#timing-and-no-lookahead-compliance)
+7. [BESS Operating Constraints](#bess-operating-constraints)
 
 ---
 
@@ -35,33 +36,70 @@ The competition dataset spans five months:
 
 ## Repository Structure
 
-> To be updated.
+Items marked *(planned)* don't exist yet.
 
 ```
 .
 ├── README.md
-├── requirements.txt          # Python dependencies (or renv.lock / DESCRIPTION for R)
+├── requirements.txt          # pinned Python dependencies
+├── pytest.ini                # test settings (run the tests with: uv run pytest)
 ├── data/
-│   ├── raw/                  # EMA-provided files (NOT committed, see Data)
-│   └── processed/            # Derived features / intermediate files
+│   ├── Phase_1_*.zip         # an earlier repack of EMA's datasets (not read by the code, see Data)
+│   ├── BESS_Competition_Template.xlsx   # EMA's bid submission template
+│   └── raw/                  # EMA's three dataset zips, unzipped in place (NOT committed, see Data)
+├── notebooks/
+│   ├── 01_objective_and_data.ipynb      # what the competition asks for, and the data
+│   └── 02_backtest_m0.ipynb             # backtest harness check and reference strategies
 ├── src/
-│   ├── data_loading.py       # Load/validate EMA datasets; merge Part 1 + Part 2 offer stacks
-│   ├── features.py           # Feature engineering (timing-safe)
-│   ├── model.py              # Price / clearing outcome estimation
-│   ├── bidding.py            # Price-quantity bid construction per product
-│   ├── constraints.py        # BESS power / energy / SOC handling
-│   └── run.py                # Entry point: produces the submission workbook
+│   ├── timing.py             # trading periods (48 a day, SGT)
+│   ├── battery.py            # BESS parameters and SOC arithmetic
+│   ├── bids.py               # the bid table: offer-rule checks, template layout
+│   ├── data_loading.py       # read the EMA files
+│   ├── clearing.py           # backtest: clear our bids against market prices
+│   ├── backtest.py           # backtest: check bids -> clear -> deliver within SOC -> revenue
+│   ├── reference_strategies.py  # simple strategies and the perfect-foresight upper bound
+│   ├── features.py           # (planned) feature engineering (timing-safe)
+│   ├── model.py              # (planned) price / clearing outcome estimation
+│   ├── bidding.py            # (planned) our bidding strategy
+│   └── run.py                # (planned) entry point: produces the submission workbook
+├── tests/                    # unit tests on hand-worked examples, including RC383's
 ├── output/
-│   └── BESS_Competition_Template.xlsx   # Final bidding schedules
+│   └── BESS_Competition_Template.xlsx   # (planned) final bidding schedules
 └── docs/
-    └── strategy.md           # Extended strategy write-up (optional)
+    └── strategy.md           # (planned, optional) extended strategy write-up
 ```
+
+## Setup
+
+Python 3.12 (pinned in `.python-version`), with dependencies pinned in `requirements.txt`. We use [uv](https://docs.astral.sh/uv/) locally; `pip install -r requirements.txt` in any Python 3.12 virtual environment works too.
+
+```bash
+uv venv                               # create .venv (Python 3.12)
+uv pip install -r requirements.txt    # install pinned dependencies
+
+# put EMA's three dataset zips in data/raw/ (not committed), then unzip them there
+unzip "data/raw/(Part 1) Phase_1_Competition_Training_Datasets.zip" -d data/raw
+unzip "data/raw/(Part 2) Phase_1_Competition_Training_Datasets.zip" -d data/raw
+unzip data/raw/Phase_1_Competition_Test_Dataset.zip -d data/raw
+
+uv run pytest                         # run the tests
+```
+
+Run scripts with `uv run python <script>`. For notebooks, select `.venv` as the kernel in VS Code or Jupyter.
 
 ## Data
 
-| First part of the training dataset, the one-month test dataset, and the bidding submission template (`BESS_Competition_Template.xlsx`)  |
+The code reads EMA's three dataset zips as EMA sent them. They are not committed: put them in `data/raw/`, which git ignores, and unzip them there (Setup). `src/data_loading.py` holds the paths, with EMA's own folder and file names.
 
-The delayed historical offer stack training data is split across two parts. **The Part 1 and Part 2 offer stack files must be combined to form the complete four-month training dataset** before developing and validating the algorithm. This is done in `src/data_loading.py`.
+| Zip | What's in it |
+|---|---|
+| `(Part 1) Phase_1_Competition_Training_Datasets.zip` | Jul–Oct clearing prices and pre-dispatch forecasts; offer stacks part 1 (3 Jun – 3 Aug) |
+| `(Part 2) Phase_1_Competition_Training_Datasets.zip` | offer stacks part 2 (3 Aug – 3 Oct) |
+| `Phase_1_Competition_Test_Dataset.zip` | November pre-dispatch forecasts; offer stacks for 4 Oct – 2 Nov |
+
+The `data/Phase_1_*.zip` files in git are an earlier repack of the same data. The code doesn't read them: their folder and file names differ from EMA's, and the repack's Part 1 offer stacks were re-saved (`0.0` written as `0`; the values are unchanged).
+
+The delayed historical offer stack training data is split across two parts. **The Part 1 and Part 2 offer stack files must be combined to form the complete four-month training dataset** before developing and validating the algorithm. This is done in `src/data_loading.py` *(planned; notebook 01 does it for now)*.
 
 ## Strategy Description
 
