@@ -1,8 +1,12 @@
 import pandas as pd
-from helpers import prices_table
+import pytest
+from helpers import offers_table, prices_table
 
+from src import timing
 from src.bids import bid_table
-from src.clearing import clear_price_taker
+from src.clearing import clear_market, clear_period, clear_price_taker
+
+NO_RESERVES = {"Primary Reserve": 0.0, "Contingency Reserve": 0.0, "Regulation": 0.0}
 
 
 def test_rc383_example():
@@ -34,3 +38,75 @@ def test_periods_without_bids_clear_nothing():
     prices = prices_table(energy=[100.0, 200.0])
     bids = bid_table(prices["period_sgt"][:1], "Energy", 6, 50.0, 10.0)
     assert clear_price_taker(bids, prices)["energy_mw"].tolist() == [10.0, 0.0]
+
+
+# clear_period and clear_market: small markets worked out by hand
+
+
+def test_prices_are_the_last_offers_needed_when_plants_have_room():
+    offers = offers_table(
+        ("A", "Energy", 20.0, 60.0, 100.0),
+        ("A", "Energy", 40.0, 40.0, 100.0),
+        ("A", "Regulation", 5.0, 30.0, 100.0),
+        ("B", "Energy", 30.0, 100.0, 100.0),
+        ("B", "Regulation", 8.0, 30.0, 100.0),
+    )
+    outcome = clear_period(offers, net_demand_mw=100.0, requirements={**NO_RESERVES, "Regulation": 20.0})
+    # energy: A's 60 MW at $20, then 40 MW of B's $30 band. Regulation: 20 MW of A's $5 band, which
+    # fits in A's 40 MW to spare.
+    assert outcome["energy_price"] == pytest.approx(30.0)
+    assert outcome["regulation_price"] == pytest.approx(5.0)
+    assert outcome["unmet_regulation_mw"] == 0.0
+
+
+def test_reserve_price_includes_the_energy_margin_it_gives_up():
+    # A is the cheapest for both energy and regulation but can't do all of both; B is dear for both
+    offers = offers_table(
+        ("A", "Energy", 10.0, 100.0, 100.0),
+        ("A", "Regulation", 1.0, 50.0, 100.0),
+        ("B", "Energy", 50.0, 100.0, 100.0),
+        ("B", "Regulation", 60.0, 50.0, 100.0),
+    )
+    outcome = clear_period(offers, net_demand_mw=120.0, requirements={**NO_RESERVES, "Regulation": 30.0})
+    # Cheapest: A holds the 30 MW of regulation and runs 70 MW of energy; B runs 50 MW. 1 MW more
+    # regulation on A means 1 MW less of A's $10 energy, replaced by B's $50: $1 + $40, not A's $1 offer.
+    assert outcome["energy_price"] == pytest.approx(50.0)
+    assert outcome["regulation_price"] == pytest.approx(41.0)
+
+
+def test_shortfall_falls_on_the_cheapest_penalty_and_lifts_the_other_prices():
+    # one plant with 40 MW to spare after energy, against 60 MW of reserve requirements
+    offers = offers_table(
+        ("A", "Energy", 10.0, 100.0, 100.0),
+        ("A", "Primary Reserve", 2.0, 50.0, 100.0),
+        ("A", "Contingency Reserve", 3.0, 50.0, 100.0),
+    )
+    requirements = {**NO_RESERVES, "Primary Reserve": 30.0, "Contingency Reserve": 30.0}
+    outcome = clear_period(offers, net_demand_mw=60.0, requirements=requirements)
+    assert outcome["unmet_primary_mw"] == pytest.approx(20.0)  # primary has the cheapest penalty, $750
+    assert outcome["unmet_contingency_mw"] == pytest.approx(0.0)
+    assert outcome["primary_price"] == pytest.approx(750.0)
+    # 1 MW more of contingency, or of energy, takes 1 MW from primary ($2), so 1 MW more of it is unmet
+    assert outcome["contingency_price"] == pytest.approx(3.0 - 2.0 + 750.0)
+    assert outcome["energy_price"] == pytest.approx(10.0 - 2.0 + 750.0)
+
+
+def test_demand_beyond_all_energy_offers_cannot_clear():
+    offers = offers_table(("A", "Energy", 10.0, 100.0, 100.0))
+    with pytest.raises(RuntimeError):
+        clear_period(offers, net_demand_mw=150.0, requirements=NO_RESERVES)
+
+
+def test_clear_market_clears_each_period_with_its_own_demand():
+    periods = pd.date_range("2026-11-01", periods=2, freq="30min", tz=timing.TZ)
+    offers = offers_table(("A", "Energy", 20.0, 60.0, 100.0), ("B", "Energy", 30.0, 100.0, 100.0))
+    stacks = pd.concat([offers.assign(period_sgt=t) for t in periods], ignore_index=True)
+    system = pd.DataFrame({"period_sgt": periods, "net_demand_mw": [50.0, 150.0],
+                           "primary_requirement_mw": 0.0, "contingency_requirement_mw": 0.0,
+                           "regulation_requirement_mw": 0.0})
+    outcome = clear_market(stacks, system)
+    assert list(outcome.columns) == ["period_sgt", "energy_price", "primary_price", "contingency_price",
+                                     "regulation_price", "unmet_primary_mw", "unmet_contingency_mw",
+                                     "unmet_regulation_mw"]  # named as in load_prices()
+    assert outcome["period_sgt"].tolist() == periods.tolist()
+    assert outcome["energy_price"].tolist() == pytest.approx([20.0, 30.0])
