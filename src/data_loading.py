@@ -42,3 +42,30 @@ def load_prices():
         "regulation_price_sgd_mwh_equiv": "regulation_price",
     })
     return prices.sort_values("period_sgt").reset_index(drop=True)
+
+
+def load_stacks(paths=(TRAINING_STACKS_PART_1, TRAINING_STACKS_PART_2)):
+    """Competitors' offer stacks: one row per plant, product and price band, in each trading period.
+
+    Reads and combines the files in `paths`. The default is the training stacks, 3 Jun - 3 Oct 2026.
+    Columns: period_sgt, facility_id, product, band, price ($/MWh), mw, available_mw (the plant's
+    capacity that period) and outage_status. Price and MW are named as in our bid table, and the
+    products use the template's names, so the stacks and our bids read the same way.
+
+    Part 1 labels 3-30 Jun 8 hours late. Its `period` numbers are right (notebook 01, section 5), so
+    those rows are moved back 8 hours to match them.
+    """
+    stacks = pd.concat([pd.read_csv(path, index_col=0, parse_dates=["period_sgt"]) for path in paths],
+                       ignore_index=True)
+    stacks["period_sgt"] = stacks["period_sgt"].dt.tz_convert(timing.TZ)
+    shifted = timing.trading_period(stacks["period_sgt"]) != stacks["period"]
+    stacks.loc[shifted, "period_sgt"] -= pd.Timedelta(hours=8)
+    if (timing.trading_period(stacks["period_sgt"]) != stacks["period"]).any():
+        raise ValueError("some offer stack times don't match their period number, even after the 8 h fix")
+
+    stacks = stacks.rename(columns={"offer_price_sgd_per_mwh_equiv": "price", "offered_mw": "mw"})
+    stacks["product"] = stacks["product"].replace({"Primary": "Primary Reserve",
+                                                   "Contingency": "Contingency Reserve"})
+    columns = ["period_sgt", "facility_id", "product", "band", "price", "mw", "available_mw", "outage_status"]
+    stacks = stacks[columns].sort_values(["period_sgt", "facility_id", "product", "band"])
+    return stacks.reset_index(drop=True)

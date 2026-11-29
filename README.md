@@ -49,13 +49,14 @@ Items marked *(planned)* don't exist yet.
 │   └── raw/                  # EMA's three dataset zips, unzipped in place (NOT committed, see Data)
 ├── notebooks/
 │   ├── 01_objective_and_data.ipynb      # what the competition asks for, and the data
-│   └── 02_backtest_m0.ipynb             # backtest harness check and reference strategies
+│   ├── 02_backtest_m0.ipynb             # backtest harness check and reference strategies
+│   └── 03_market_clearing_m1.ipynb      # re-running EMA's market from the offer stacks
 ├── src/
 │   ├── timing.py             # trading periods (48 a day, SGT)
 │   ├── battery.py            # BESS parameters and SOC arithmetic
 │   ├── bids.py               # the bid table: offer-rule checks, template layout
 │   ├── data_loading.py       # read the EMA files
-│   ├── clearing.py           # backtest: clear our bids against market prices
+│   ├── clearing.py           # clear our bids at fixed prices; re-run the market from the offer stacks
 │   ├── backtest.py           # backtest: check bids -> clear -> deliver within SOC -> revenue
 │   ├── reference_strategies.py  # simple strategies and the perfect-foresight upper bound
 │   ├── features.py           # (planned) feature engineering (timing-safe)
@@ -99,7 +100,7 @@ The code reads EMA's three dataset zips as EMA sent them. They are not committed
 
 The `data/Phase_1_*.zip` files in git are an earlier repack of the same data. The code doesn't read them: their folder and file names differ from EMA's, and the repack's Part 1 offer stacks were re-saved (`0.0` written as `0`; the values are unchanged).
 
-The delayed historical offer stack training data is split across two parts. **The Part 1 and Part 2 offer stack files must be combined to form the complete four-month training dataset** before developing and validating the algorithm. This is done in `src/data_loading.py` *(planned; notebook 01 does it for now)*.
+The delayed historical offer stack training data is split across two parts. **The Part 1 and Part 2 offer stack files must be combined to form the complete four-month training dataset** before developing and validating the algorithm. `load_stacks()` in `src/data_loading.py` does this, and also fixes Part 1's 8-hour timestamp shift (notebook 01, section 5).
 
 ## Strategy Description
 
