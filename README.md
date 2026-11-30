@@ -50,7 +50,8 @@ Items marked *(planned)* don't exist yet.
 ├── notebooks/
 │   ├── 01_objective_and_data.ipynb      # what the competition asks for, and the data
 │   ├── 02_backtest_m0.ipynb             # backtest harness check and reference strategies
-│   └── 03_market_clearing_m1.ipynb      # re-running EMA's market from the offer stacks
+│   ├── 03_market_clearing_m1.ipynb      # re-running EMA's market from the offer stacks
+│   └── 04_average_day_strategy.ipynb    # our first strategy: backtest, and where it does well and badly
 ├── src/
 │   ├── timing.py             # trading periods (48 a day, SGT)
 │   ├── battery.py            # BESS parameters and SOC arithmetic
@@ -58,10 +59,11 @@ Items marked *(planned)* don't exist yet.
 │   ├── data_loading.py       # read the EMA files
 │   ├── clearing.py           # clear our bids at fixed prices; re-run the market from the offer stacks
 │   ├── backtest.py           # backtest: check bids -> clear -> deliver within SOC -> revenue
+│   ├── planning.py           # best schedule for given prices; turn a schedule into bids
 │   ├── reference_strategies.py  # simple strategies and the perfect-foresight upper bound
+│   ├── bidding.py            # our bidding strategy (average-day plan, with the tight rule)
 │   ├── features.py           # (planned) feature engineering (timing-safe)
 │   ├── model.py              # (planned) price / clearing outcome estimation
-│   ├── bidding.py            # (planned) our bidding strategy
 │   └── run.py                # (planned) entry point: produces the submission workbook
 ├── tests/                    # unit tests on hand-worked examples, including RC383's
 ├── output/
@@ -119,7 +121,9 @@ The algorithm uses only information that would have been available at the time o
 | Pre-dispatch forecasts | Only forecasts available before **gate closure**, assumed to be **65 minutes before** the start of the trading period. Example: for a period starting 12:00 pm, only forecasts available by 10:55 am are used. |
 | Historical offer stacks | Assumed available **28 calendar days** after the trading date. Example: for bids on 30 November, only offer stacks for 2 November and earlier are used. |
 
-*Describe where in the code these rules are enforced (for example, a single function that filters data by availability timestamp) and any tests that check them.*
+**Forecasts:** `load_forecasts()` in `src/data_loading.py` keeps only the latest forecast issued by gate closure for each period (tested in `tests/test_data_loading.py`). It never reads the training file's actual load and solar. `tests/test_bidding.py` also checks that a later forecast never changes an earlier bid.
+
+*Offer stacks: our strategy doesn't use them yet. When it does, describe here where the 28-day rule is enforced and tested.*
 
 ## BESS Operating Constraints
 
