@@ -27,8 +27,10 @@ def market_inputs(offers, net_demand_mw):
 
 def prices_table(energy, primary=0.0, contingency=0.0, regulation=0.0):
     """Clearing prices for consecutive periods from 1 Nov 2026 00:00 SGT, one period per energy price."""
+    times = periods(len(energy))
     return pd.DataFrame({
-        "period_sgt": periods(len(energy)),
+        "period_sgt": times,
+        "period": timing.trading_period(times),
         "energy_price": energy,
         "primary_price": primary,
         "contingency_price": contingency,

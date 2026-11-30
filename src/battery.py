@@ -20,6 +20,8 @@ EFFICIENCY_SPLITS = {
     "all_on_charge": (ROUND_TRIP_EFFICIENCY, 1.0),
     "all_on_discharge": (1.0, ROUND_TRIP_EFFICIENCY),
 }
+# Plans made for this split stay within the SOC limits whichever split EMA uses (notebook 02, section 3).
+SAFE_SPLIT = "all_on_discharge"
 
 
 def max_charge_mw(soc, split="even"):
@@ -46,3 +48,16 @@ def step(soc, mw, split="even"):
         return mw, soc - mw * PERIOD_HOURS / discharge_eff
     mw = max(mw, -max_charge_mw(soc, split))
     return mw, soc - mw * PERIOD_HOURS * charge_eff
+
+
+def run(energy_mw, split="even"):
+    """Run the battery through consecutive periods at `energy_mw`, from the starting SOC (see `step`).
+
+    Returns two lists, with one value per period: the MW delivered, and the SOC at the end (MWh).
+    """
+    soc, delivered, soc_at_end = SOC_START_MWH, [], []
+    for mw in energy_mw:
+        mw, soc = step(soc, mw, split)
+        delivered.append(mw)
+        soc_at_end.append(soc)
+    return delivered, soc_at_end

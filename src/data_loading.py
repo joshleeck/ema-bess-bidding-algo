@@ -44,6 +44,24 @@ def load_prices():
     return prices.sort_values("period_sgt").reset_index(drop=True)
 
 
+def load_forecasts(path=TRAINING_FORECASTS):
+    """The forecast we may use for each period: the latest one issued by gate closure.
+
+    Returns one row per period, in time order: period_sgt, issue_time_sgt, forecast_load_mw,
+    forecast_solar_mw and known_outage_mw_at_issue (capacity known to be out when it was issued).
+    Use TEST_FORECASTS for November. The training file's actual load and solar are never read, because
+    we don't know them when bidding.
+    """
+    times = ["period_sgt", "issue_time_sgt"]
+    values = ["forecast_load_mw", "forecast_solar_mw", "known_outage_mw_at_issue"]
+    forecasts = pd.read_csv(path, usecols=times + values, parse_dates=times)
+    for column in times:
+        forecasts[column] = forecasts[column].dt.tz_convert(timing.TZ)
+    in_time = forecasts["issue_time_sgt"] <= forecasts["period_sgt"] - timing.GATE_CLOSURE
+    latest = forecasts[in_time].sort_values(times).drop_duplicates("period_sgt", keep="last")
+    return latest[times + values].reset_index(drop=True)
+
+
 def load_stacks(paths=(TRAINING_STACKS_PART_1, TRAINING_STACKS_PART_2)):
     """Competitors' offer stacks: one row per plant, product and price band, in each trading period.
 

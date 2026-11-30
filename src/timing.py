@@ -4,6 +4,7 @@ import pandas as pd
 
 TZ = "Asia/Singapore"
 PERIOD_LENGTH = pd.Timedelta(minutes=30)
+GATE_CLOSURE = pd.Timedelta(minutes=65)  # bids are final this long before the period starts
 
 
 def trading_period(times):

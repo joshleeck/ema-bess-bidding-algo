@@ -28,6 +28,14 @@ def test_charge_stops_at_soc_maximum():
     assert soc == pytest.approx(battery.SOC_MAX_MWH)
 
 
+def test_run_carries_soc_from_one_period_to_the_next():
+    # From 50 MWh, charging 90 MW for 0.5 h fills the battery (95 MWh), so the next charge doesn't fit.
+    # Then discharging 85 MW for 0.5 h takes 42.5 / 0.85 = 50 MWh.
+    delivered, soc = battery.run([-90.0, -10.0, 85.0], "all_on_discharge")
+    assert delivered == pytest.approx([-90.0, 0.0, 85.0])
+    assert soc == pytest.approx([95.0, 95.0, 45.0])
+
+
 def test_full_battery_cannot_charge_and_empty_battery_cannot_discharge():
     assert battery.step(battery.SOC_MAX_MWH, -10.0) == (0.0, battery.SOC_MAX_MWH)
     assert battery.step(battery.SOC_MIN_MWH, 10.0) == (0.0, battery.SOC_MIN_MWH)

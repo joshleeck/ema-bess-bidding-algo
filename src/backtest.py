@@ -15,10 +15,11 @@ def split_window(prices, start, end):
     """Split `prices` into (history before `start`, the window from `start` up to `end`).
 
     `start` and `end` are SGT dates such as "2026-09-01"; the window includes `start` and excludes `end`.
+    The window's rows are numbered from 0, so they line up with the backtest results.
     """
     start, end = pd.Timestamp(start, tz=timing.TZ), pd.Timestamp(end, tz=timing.TZ)
     times = prices["period_sgt"]
-    return prices[times < start], prices[(times >= start) & (times < end)]
+    return prices[times < start], prices[(times >= start) & (times < end)].reset_index(drop=True)
 
 
 def backtest(strategy, prices, start, end, split="even"):
@@ -54,14 +55,7 @@ def settle(cleared, split="even"):
     out = cleared.copy()
     out["cleared_energy_mw"] = out["energy_mw"]
 
-    soc = battery.SOC_START_MWH
-    delivered, soc_at_end = [], []
-    for mw in out["cleared_energy_mw"]:
-        mw, soc = battery.step(soc, mw, split)
-        delivered.append(mw)
-        soc_at_end.append(soc)
-    out["energy_mw"] = delivered
-    out["soc_mwh"] = soc_at_end
+    out["energy_mw"], out["soc_mwh"] = battery.run(out["cleared_energy_mw"], split)
     out["soc_violation_mw"] = (out["cleared_energy_mw"] - out["energy_mw"]).abs()
 
     for key in PRODUCTS.values():
@@ -71,9 +65,15 @@ def settle(cleared, split="even"):
 
 
 def summarise(results):
-    """Totals for one backtest: revenue by product ($), SOC breaches, and energy discharged."""
+    """Totals for one backtest: revenue by product ($), SOC breaches, energy discharged, revenue per day."""
     totals = {f"{key} revenue": results[f"{key}_revenue"].sum() for key in PRODUCTS.values()}
     totals["total revenue"] = results["revenue"].sum()
     totals["SOC breach periods"] = (results["soc_violation_mw"] > 1e-6).sum()
     totals["MWh discharged"] = results["energy_mw"].clip(lower=0).sum() * battery.PERIOD_HOURS
+    totals["revenue per day"] = totals["total revenue"] / results["period_sgt"].dt.date.nunique()
     return pd.Series(totals)
+
+
+def compare(results):
+    """The totals (see `summarise`) of several backtests, one row each. `results` is {name: results}."""
+    return pd.DataFrame({name: summarise(r) for name, r in results.items()}).T
