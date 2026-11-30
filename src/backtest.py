@@ -22,23 +22,28 @@ def split_window(prices, start, end):
     return prices[times < start], prices[(times >= start) & (times < end)].reset_index(drop=True)
 
 
-def backtest(strategy, prices, start, end, split="even"):
+def backtest(strategy, prices, start, end, split="even", clear=clear_price_taker):
     """Bid with `strategy` for the window [start, end), then score the bids.
 
     The strategy gets the prices before `start` and the list of periods to bid for, as in November,
     when we bid without seeing any November outcome. The window's prices are used only for scoring.
+    `clear` is how the bids clear (see `evaluate`).
     """
     history, window = split_window(prices, start, end)
     bids = strategy(history, window["period_sgt"])
-    return evaluate(bids, window, split)
+    return evaluate(bids, window, split, clear)
 
 
-def evaluate(bids, prices, split="even"):
-    """Score `bids` against `prices`. Returns one row per period (see `settle`)."""
+def evaluate(bids, prices, split="even", clear=clear_price_taker):
+    """Score `bids` over the periods in `prices` (load_prices). Returns one row per period (see `settle`).
+
+    `clear` is a function clear(bids, prices) that returns the clearing table. By default, our bids don't
+    move prices. To clear the market again with them, pass partial(clear_market, stacks=stacks).
+    """
     breaches = validate_bids(bids)
     if breaches:
         raise ValueError("invalid bids:\n" + "\n".join(breaches))
-    return settle(clear_price_taker(bids, prices), split)
+    return settle(clear(bids, prices), split)
 
 
 def settle(cleared, split="even"):

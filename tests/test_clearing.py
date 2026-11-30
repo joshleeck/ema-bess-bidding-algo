@@ -1,6 +1,6 @@
 import pandas as pd
 import pytest
-from helpers import market_inputs, offers_table, prices_table
+from helpers import market_inputs, no_bids, offers_table, prices_table
 
 from src.bids import bid_table
 from src.clearing import RAMP_SHARE, clear_market, clear_period, clear_price_taker
@@ -8,10 +8,13 @@ from src.clearing import RAMP_SHARE, clear_market, clear_period, clear_price_tak
 NO_RESERVES = {"Primary Reserve": 0.0, "Contingency Reserve": 0.0, "Regulation": 0.0}
 
 
-def test_rc383_example():
+def test_rc383_example_clears_the_same_both_ways():
     # RC383 section 3.1.2: charge -1 MW at -$200, $0 and $200; discharge +1 MW at $400 and $600
-    prices = prices_table(energy=[-300.0, -100.0, 100.0, 300.0, 500.0, 800.0])
-    periods = prices["period_sgt"]
+    market_prices = [-300.0, -100.0, 100.0, 300.0, 500.0, 800.0]
+    # To re-clear: one big plant, which sets a different one of these prices in each period
+    stacks, system = market_inputs(offers_table(("A", "Energy", 0.0, 1000.0, 1000.0)), [100.0] * 6)
+    stacks["price"] = market_prices
+    periods = system["period_sgt"]
     bids = pd.concat([
         bid_table(periods, "Energy", 1, -200.0, -1.0),
         bid_table(periods, "Energy", 2, 0.0, -1.0),
@@ -19,7 +22,10 @@ def test_rc383_example():
         bid_table(periods, "Energy", 6, 400.0, 1.0),
         bid_table(periods, "Energy", 7, 600.0, 1.0),
     ], ignore_index=True)
-    assert clear_price_taker(bids, prices)["energy_mw"].tolist() == [-3, -2, -1, 0, 1, 2]
+    recleared = clear_market(bids, system, stacks)
+    assert recleared["energy_price"].tolist() == pytest.approx(market_prices)
+    for table in (clear_price_taker(bids, prices_table(energy=market_prices)), recleared):
+        assert table["energy_mw"].tolist() == [-3, -2, -1, 0, 1, 2]
 
 
 def test_reserve_band_clears_only_below_the_price():
@@ -115,10 +121,12 @@ def test_ramp_limit_caps_energy_but_not_reserves():
 def test_clear_market_clears_each_period_with_its_own_demand():
     offers = offers_table(("A", "Energy", 20.0, 60.0, 100.0), ("B", "Energy", 30.0, 100.0, 100.0))
     stacks, system = market_inputs(offers, net_demand_mw=[150.0, 50.0])
-    outcome = clear_market(stacks, system)
+    outcome = clear_market(no_bids(system["period_sgt"]), system, stacks)
     assert list(outcome.columns) == ["period_sgt", "energy_price", "primary_price", "contingency_price",
                                      "regulation_price", "unmet_primary_mw", "unmet_contingency_mw",
-                                     "unmet_regulation_mw"]  # named as in load_prices()
+                                     "unmet_regulation_mw",  # these are all named as in load_prices()
+                                     "energy_mw", "primary_mw", "contingency_mw", "regulation_mw"]
+    assert (outcome[["energy_mw", "primary_mw", "contingency_mw", "regulation_mw"]] == 0.0).all(axis=None)
     assert outcome["period_sgt"].tolist() == system["period_sgt"].tolist()
     assert outcome["energy_price"].tolist() == pytest.approx([30.0, 20.0])
 
@@ -130,11 +138,13 @@ def test_ramp_limit_holds_back_a_plant_that_was_off():
         ("C", "Energy", 50.0, 100.0, 100.0),
     )
     stacks, system = market_inputs(offers, net_demand_mw=[90.0, 160.0])
+    without_us = no_bids(system["period_sgt"])
     # Period 1: A alone runs 90 MW. Period 2: B was at 0 MW, so it can run only RAMP_SHARE x 100 MW
     # (42 MW) instead of 60 MW, and C runs the rest and sets the price.
     assert RAMP_SHARE * 100.0 < 60.0
-    assert clear_market(stacks, system)["energy_price"].tolist() == pytest.approx([20.0, 50.0])
-    no_limit = clear_market(stacks, system, ramp_share=None)
+    limited = clear_market(without_us, system, stacks)
+    assert limited["energy_price"].tolist() == pytest.approx([20.0, 50.0])
+    no_limit = clear_market(without_us, system, stacks, ramp_share=None)
     assert no_limit["energy_price"].tolist() == pytest.approx([20.0, 30.0])
 
 
@@ -142,4 +152,44 @@ def test_clear_market_needs_consecutive_periods():
     offers = offers_table(("A", "Energy", 20.0, 100.0, 100.0))
     stacks, system = market_inputs(offers, net_demand_mw=[50.0, 50.0, 50.0])
     with pytest.raises(ValueError):
-        clear_market(stacks, system.iloc[[0, 2]])  # 00:00 and 01:00
+        clear_market(no_bids(system["period_sgt"]), system.iloc[[0, 2]], stacks)  # 00:00 and 01:00
+
+
+# clear_market with our bids in it
+
+
+def test_our_charging_raises_the_price_and_can_clear_in_part():
+    offers = offers_table(("A", "Energy", 20.0, 100.0, 200.0), ("A", "Energy", 50.0, 100.0, 200.0))
+    stacks, system = market_inputs(offers, net_demand_mw=[80.0])
+    without_us = clear_market(no_bids(system["period_sgt"]), system, stacks)
+    with_us = clear_market(bid_table(system["period_sgt"], "Energy", 1, 30.0, -40.0), system, stacks)
+    # A has 20 MW left at $20, so we charge 20 MW. More would cost $50, above our $30 bid, so our bid
+    # is the last one needed and sets the price.
+    assert without_us["energy_price"].tolist() == pytest.approx([20.0])
+    assert with_us["energy_mw"].tolist() == pytest.approx([-20.0])
+    assert with_us["energy_price"].tolist() == pytest.approx([30.0])
+
+
+def test_our_reserve_can_end_a_shortage():
+    offers = offers_table(("A", "Energy", 10.0, 100.0, 200.0), ("A", "Regulation", 5.0, 30.0, 200.0))
+    stacks, system = market_inputs(offers, net_demand_mw=[60.0])
+    system["regulation_requirement_mw"] = 50.0
+    without_us = clear_market(no_bids(system["period_sgt"]), system, stacks)
+    with_us = clear_market(bid_table(system["period_sgt"], "Regulation", 1, 1.0, 40.0), system, stacks)
+    # Without us, A's 30 MW leaves 20 MW unmet, so the price is the penalty. With our 40 MW at $1,
+    # 10 MW of A's $5 offer is enough, and it sets the price.
+    assert without_us["unmet_regulation_mw"].tolist() == pytest.approx([20.0])
+    assert without_us["regulation_price"].tolist() == pytest.approx([1200.0])
+    assert with_us["unmet_regulation_mw"].tolist() == pytest.approx([0.0])
+    assert with_us["regulation_mw"].tolist() == pytest.approx([40.0])
+    assert with_us["regulation_price"].tolist() == pytest.approx([5.0])
+
+
+def test_our_battery_has_no_ramp_limit():
+    # from charging 100 MW to discharging 100 MW: a plant with 100 MW available could rise by only 42 MW
+    offers = offers_table(("A", "Energy", 20.0, 500.0, 500.0))
+    stacks, system = market_inputs(offers, net_demand_mw=[200.0, 200.0])
+    times = system["period_sgt"]
+    bids = pd.concat([bid_table(times[:1], "Energy", 1, 5000.0, -100.0),
+                      bid_table(times[1:], "Energy", 6, 0.0, 100.0)], ignore_index=True)
+    assert clear_market(bids, system, stacks)["energy_mw"].tolist() == pytest.approx([-100.0, 100.0])

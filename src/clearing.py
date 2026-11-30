@@ -1,9 +1,13 @@
-"""Market clearing.
+"""Market clearing: which of our bids clear, and at what prices.
 
-- clear_price_taker (M0): our bids clear against historical prices and don't move them.
-- clear_market (M1): re-runs the market from the competitors' offer stacks, the way EMA's engine
-  appears to (notebook 03). A later milestone adds our bids to it. It will then also return the MW
-  our bids cleared, like clear_price_taker, so everything downstream (SOC, revenue) stays unchanged.
+There are two ways to clear our bids:
+- clear_price_taker (M0): at fixed prices, which our bids don't move.
+- clear_market (M1 and M3): by clearing the market again, from the competitors' offers and our bids,
+  the way EMA's engine appears to (notebook 03). Our bids can move the prices.
+
+Both return a clearing table, so everything after clearing (SOC, revenue) works the same for either.
+It has one row per period: the four prices ({key}_price) and the MW we cleared of each product
+({key}_mw; energy is + when discharging and - when charging).
 """
 
 import numpy as np
@@ -21,12 +25,11 @@ SHORTFALL_PENALTIES = {"Primary Reserve": 750.0, "Contingency Reserve": 1000.0, 
 # period from 1 Jul to 3 Oct (notebook 03, section 4).
 RAMP_SHARE = 0.42
 
+BATTERY = "BESS"  # our battery's facility_id, next to the competitors' plants
+
 
 def clear_price_taker(bids, prices):
-    """Clear `bids` against the fixed prices in `prices`.
-
-    Returns one row per period in `prices`, with its four prices ({product}_price) and the MW
-    cleared for each product ({product}_mw; energy is + when discharging and - when charging).
+    """Clear `bids` at the fixed prices in `prices`. Returns the clearing table for its periods.
 
     A charge band (MW < 0) clears when its price is above the market price. A discharge band or a
     reserve band (MW > 0) clears when its price is below the market price (RC383 section 3.1.2).
@@ -44,32 +47,41 @@ def clear_price_taker(bids, prices):
                       bands["price"] > bands["market_price"],
                       bands["price"] < bands["market_price"])
 
-    cleared_mw = (bands[clears]
+    return add_cleared_mw(cleared, bands[clears])
+
+
+def add_cleared_mw(table, cleared_bands):
+    """Add the MW we cleared of each product ({key}_mw) to `table`, which has one row per period.
+
+    `cleared_bands` holds our cleared bands (period_sgt, product), each with the MW cleared (mw).
+    """
+    cleared_mw = (cleared_bands
                   .pivot_table(index="period_sgt", columns="product", values="mw", aggfunc="sum")
-                  .reindex(index=cleared["period_sgt"], columns=list(PRODUCTS))
+                  .reindex(index=table["period_sgt"], columns=list(PRODUCTS))
                   .fillna(0.0))
     for product, key in PRODUCTS.items():
-        cleared[f"{key}_mw"] = cleared_mw[product].to_numpy()
-    return cleared
+        table[f"{key}_mw"] = cleared_mw[product].to_numpy()
+    return table
 
 
-def clear_market(stacks, system, ramp_share=RAMP_SHARE):
-    """Clear each period in `system` using its offers in `stacks` (load_stacks), and price the outcome.
+def clear_market(bids, system, stacks, ramp_share=RAMP_SHARE):
+    """Clear each period in `system` again, from its offers in `stacks` (load_stacks) and our `bids`.
 
     `system` has one row per period, for consecutive periods in time order: period_sgt, net_demand_mw
-    and the three reserve requirements ({key}_requirement_mw), as in load_prices(). Every period in it
-    must have offers in `stacks`.
+    and the three reserve requirements ({key}_requirement_mw), as in load_prices(). Any prices in it
+    are ignored. Every period in it must have offers in `stacks`.
     Periods are cleared in order, because a plant's energy can rise by at most `ramp_share` x its
     available MW from one period to the next. The first period has no ramp limit, and
     ramp_share=None turns the limit off.
-    Returns one row per period with the four prices ({key}_price) and the MW of each reserve
-    requirement left unmet (unmet_{key}_mw), named as in load_prices().
+    Returns the clearing table, plus the MW of each reserve requirement left unmet (unmet_{key}_mw,
+    named as in load_prices()). An empty bid table gives the market without us.
     """
     if (system["period_sgt"].diff().iloc[1:] != timing.PERIOD_LENGTH).any():
         raise ValueError("system must hold consecutive periods, in time order")
-    offers = stacks.groupby("period_sgt")
-    rows = []
-    last_energy = None  # each plant's energy MW in the period before
+    # our bids join the offers as one more facility
+    offers = pd.concat([stacks, bids.assign(facility_id=BATTERY)], ignore_index=True).groupby("period_sgt")
+    rows, our_bands = [], []
+    last_energy = None  # each facility's energy MW in the period before
     for _, period in system.iterrows():
         period_offers = offers.get_group(period["period_sgt"])
         requirements = {reserve: period[f"{PRODUCTS[reserve]}_requirement_mw"]
@@ -79,7 +91,9 @@ def clear_market(stacks, system, ramp_share=RAMP_SHARE):
         energy_bands = period_offers["product"] == "Energy"
         last_energy = accepted[energy_bands].groupby(period_offers.loc[energy_bands, "facility_id"]).sum()
         rows.append({"period_sgt": period["period_sgt"], **outcome})
-    return pd.DataFrame(rows)
+        ours = period_offers["facility_id"] == BATTERY
+        our_bands.append(period_offers[ours].assign(mw=accepted[ours].round(6)))  # drops solver noise
+    return add_cleared_mw(pd.DataFrame(rows), pd.concat(our_bands))
 
 
 def clear_period(offers, net_demand_mw, requirements, last_energy=None, ramp_share=RAMP_SHARE):
@@ -88,7 +102,11 @@ def clear_period(offers, net_demand_mw, requirements, last_energy=None, ramp_sha
     `offers` holds the period's price bands (facility_id, product, price, mw, available_mw), and
     `requirements` the MW needed of each reserve product. `last_energy` (facility_id -> MW) is each
     plant's energy in the period before; it turns on the ramp limit (a plant missing from it was at
-    0 MW). The linear program (notebook 01, section 1, plus the ramp limit):
+    0 MW).
+    Our battery (BATTERY) isn't one of the plants, so it has no capacity or ramp limit. Its bids
+    already fit within 100 MW (validate_bids), and RC383 gives storage its own ramp rule (D.19.1.1A),
+    with ramp rates that EMA's template doesn't ask for.
+    The linear program (notebook 01, section 1, plus the ramp limit):
 
         minimise    price x MW accepted, summed over all bands,
                     + penalty x MW left unmet, summed over the three reserves
@@ -97,6 +115,7 @@ def clear_period(offers, net_demand_mw, requirements, last_energy=None, ramp_sha
                     energy + reserves accepted <= available MW, for each plant
                     energy accepted <= last_energy + ramp_share x available MW, for each plant
                     0 <= MW accepted <= the band's MW, and unmet >= 0
+                    (a charging band's MW is negative, so: the band's MW <= MW accepted <= 0)
 
     Each price is the shadow price of a rule in the first two lines: how much the total cost would
     rise with 1 MW more demand, or with 1 MW more of that reserve's requirement.
@@ -106,8 +125,8 @@ def clear_period(offers, net_demand_mw, requirements, last_energy=None, ramp_sha
     reserves = list(SHORTFALL_PENALTIES)
     product = offers["product"].to_numpy()
     plant = offers["facility_id"].to_numpy()
-    plants = np.unique(plant)
-    available = offers.groupby("facility_id")["available_mw"].first().loc[plants]
+    available = offers.groupby("facility_id")["available_mw"].first().drop(BATTERY, errors="ignore")
+    plants = available.index  # every facility except our battery
     no_unmet = np.zeros((len(plants), len(reserves)))  # plant rows don't involve the unmet MW
 
     # Variables: MW accepted from each band, then MW left unmet for each reserve. Each rule is a row
@@ -129,7 +148,7 @@ def clear_period(offers, net_demand_mw, requirements, last_energy=None, ramp_sha
     lp = linprog(cost,
                  A_eq=[energy], b_eq=[net_demand_mw],
                  A_ub=np.vstack(rules), b_ub=np.concatenate(limits),
-                 bounds=[(0, mw) for mw in offers["mw"]] + [(0, None)] * len(reserves),
+                 bounds=[(min(mw, 0), max(mw, 0)) for mw in offers["mw"]] + [(0, None)] * len(reserves),
                  method="highs")
     if not lp.success:
         raise RuntimeError(lp.message)
