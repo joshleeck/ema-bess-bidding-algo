@@ -19,7 +19,8 @@ def average_day_plan(history, periods, forecasts=None, split=battery.SAFE_SPLIT)
     2. Plan the best schedule for those prices (best_schedule).
     3. If `forecasts` (load_forecasts) is given, cancel the charging planned in tight periods. A period
        is tight if its tightness_mw is at or above tight_level. Then re-run the battery, so later
-       periods sell only the energy it still has.
+       periods sell only the energy it still has. `forecasts` must cover both `periods` and the past
+       shortages in `history`, as load_forecasts() does.
     """
     energy_mw, reserve = best_schedule(average_day_prices(history, periods), split)
     if forecasts is not None:
@@ -49,6 +50,8 @@ def tight_level(history, tightness):
 
     A shortage is a period without enough capacity for demand and all the reserves: its capacity margin
     is negative (notebook 01, section 3). With no shortage in `history` this is NaN, so no period is tight.
+    A shortage missing from `tightness` raises a KeyError on purpose. Skipping it could raise the level,
+    or turn the rule off, without us noticing.
     """
     shortages = history.loc[history["raw_capacity_margin_mw"] < 0, "period_sgt"]
     return tightness.loc[shortages].min()
