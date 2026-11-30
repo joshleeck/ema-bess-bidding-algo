@@ -1,17 +1,19 @@
+from functools import partial
+
 import pandas as pd
 import pytest
-from helpers import prices_table
+from helpers import market_inputs, no_bids, offers_table, prices_table
 
 from src import battery
 from src.backtest import evaluate, summarise
 from src.bids import bid_table
+from src.clearing import clear_market
 from src.reference_strategies import perfect_foresight
 
 
 def test_no_bids_earn_nothing():
     prices = prices_table(energy=[100.0, 200.0], regulation=20.0)
-    no_bids = bid_table(prices["period_sgt"], "Energy", 6, 0.0, 0.0)  # 0 MW bands are dropped: empty table
-    results = evaluate(no_bids, prices)
+    results = evaluate(no_bids(prices["period_sgt"]), prices)
     assert results["revenue"].sum() == 0
     assert (results["soc_mwh"] == battery.SOC_START_MWH).all()
 
@@ -27,6 +29,18 @@ def test_revenue_is_price_times_mw_times_half_an_hour():
     results = evaluate(bids, prices)
     assert results["energy_revenue"].tolist() == [-500.0, 1500.0]
     assert results["regulation_revenue"].tolist() == [900.0, 900.0]
+
+
+def test_revenue_uses_the_recleared_prices():
+    # A covers 100 of the 110 MW at $20, and B the rest at $50. Our 20 MW replaces B, so the price
+    # falls to $20.
+    offers = offers_table(("A", "Energy", 20.0, 100.0, 100.0), ("B", "Energy", 50.0, 100.0, 100.0))
+    stacks, system = market_inputs(offers, net_demand_mw=[110.0])
+    prices = prices_table(energy=[50.0]).merge(system, on="period_sgt")
+    bids = bid_table(prices["period_sgt"], "Energy", 6, 0.0, 20.0)
+    recleared = evaluate(bids, prices, clear=partial(clear_market, stacks=stacks))
+    assert evaluate(bids, prices)["revenue"].tolist() == pytest.approx([50 * 20 * 0.5])
+    assert recleared["revenue"].tolist() == pytest.approx([20 * 20 * 0.5])
 
 
 def test_energy_beyond_soc_limits_is_cut_back_and_flagged():

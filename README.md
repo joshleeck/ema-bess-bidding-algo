@@ -51,17 +51,19 @@ Items marked *(planned)* don't exist yet.
 │   ├── 01_objective_and_data.ipynb      # what the competition asks for, and the data
 │   ├── 02_backtest_m0.ipynb             # backtest harness check and reference strategies
 │   ├── 03_market_clearing_m1.ipynb      # re-running EMA's market from the offer stacks
-│   └── 04_average_day_strategy.ipynb    # our first strategy: backtest, and where it does well and badly
+│   ├── 04_average_day_strategy.ipynb    # our first strategy: backtest, and where it does well and badly
+│   └── 05_reclearing_m3.ipynb           # strategies when our bids can move prices
 ├── src/
 │   ├── timing.py             # trading periods (48 a day, SGT)
 │   ├── battery.py            # BESS parameters and SOC arithmetic
 │   ├── bids.py               # the bid table: offer-rule checks, template layout
 │   ├── data_loading.py       # read the EMA files
-│   ├── clearing.py           # clear our bids at fixed prices; re-run the market from the offer stacks
+│   ├── clearing.py           # clear our bids: at fixed prices, or by clearing the market again with them
 │   ├── backtest.py           # backtest: check bids -> clear -> deliver within SOC -> revenue
 │   ├── planning.py           # best schedule for given prices; turn a schedule into bids
 │   ├── reference_strategies.py  # simple strategies and the perfect-foresight upper bound
 │   ├── bidding.py            # our bidding strategy (average-day plan, with the tight rule)
+│   ├── plotting.py           # chart style for the notebooks
 │   ├── features.py           # (planned) feature engineering (timing-safe)
 │   ├── model.py              # (planned) price / clearing outcome estimation
 │   └── run.py                # (planned) entry point: produces the submission workbook
