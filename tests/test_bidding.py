@@ -58,6 +58,13 @@ def test_a_later_forecast_never_changes_an_earlier_bid():
     assert tight[2:] != calm[2:]
 
 
+def test_forecasts_must_cover_past_shortages():
+    # With November's forecasts alone, there is nothing to set the tight level from. That must stop the
+    # run, not turn the tight rule off without us noticing.
+    with pytest.raises(KeyError):
+        average_day_plan(HISTORY, WINDOW, forecasts_table(WINDOW, 9999.0))
+
+
 def test_no_period_is_tight_without_a_past_shortage():
     no_shortage = HISTORY.assign(raw_capacity_margin_mw=500.0)
     assert planned_mw(no_shortage, [9999.0, 9999.0]) == [-27.65, 100.0]

@@ -27,14 +27,24 @@ TEST_FORECASTS = TEST / "november_pre_dispatch_forecasts.csv"
 TEST_STACKS = TEST / "testing_delayed_offer_stacks.csv"
 
 
+def read_csvs(paths, times, **options):
+    """Read the CSV files in `paths` into one table, with the `times` columns in SGT.
+
+    The loaders below all use this. Any other `options` go to pd.read_csv.
+    """
+    table = pd.concat([pd.read_csv(path, parse_dates=times, **options) for path in paths], ignore_index=True)
+    for column in times:
+        table[column] = table[column].dt.tz_convert(timing.TZ)
+    return table
+
+
 def load_prices():
     """Training clearing prices and system data, Jul-Oct 2026: one row per trading period, in time order.
 
     The four price columns are renamed energy_price, primary_price, contingency_price and
     regulation_price. Energy is in $/MWh; the reserve prices are $ per MW of capacity held per hour.
     """
-    prices = pd.read_csv(TRAINING_PRICES, parse_dates=["period_sgt"])
-    prices["period_sgt"] = prices["period_sgt"].dt.tz_convert(timing.TZ)
+    prices = read_csvs([TRAINING_PRICES], times=["period_sgt"])
     prices = prices.rename(columns={
         "energy_price_sgd_mwh": "energy_price",
         "primary_price_sgd_mwh_equiv": "primary_price",
@@ -44,19 +54,18 @@ def load_prices():
     return prices.sort_values("period_sgt").reset_index(drop=True)
 
 
-def load_forecasts(path=TRAINING_FORECASTS):
+def load_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS)):
     """The forecast we may use for each period: the latest one issued by gate closure.
 
+    Reads and combines the files in `paths`. The default is all the forecasts, Jul-Nov 2026. November's
+    bids need the Jul-Oct ones too, because past shortages set the tight level (tight_level).
     Returns one row per period, in time order: period_sgt, issue_time_sgt, forecast_load_mw,
     forecast_solar_mw and known_outage_mw_at_issue (capacity known to be out when it was issued).
-    Use TEST_FORECASTS for November. The training file's actual load and solar are never read, because
-    we don't know them when bidding.
+    The training file's actual load and solar are never read, because we don't know them when bidding.
     """
     times = ["period_sgt", "issue_time_sgt"]
     values = ["forecast_load_mw", "forecast_solar_mw", "known_outage_mw_at_issue"]
-    forecasts = pd.read_csv(path, usecols=times + values, parse_dates=times)
-    for column in times:
-        forecasts[column] = forecasts[column].dt.tz_convert(timing.TZ)
+    forecasts = read_csvs(paths, times, usecols=times + values)
     in_time = forecasts["issue_time_sgt"] <= forecasts["period_sgt"] - timing.GATE_CLOSURE
     latest = forecasts[in_time].sort_values(times).drop_duplicates("period_sgt", keep="last")
     return latest[times + values].reset_index(drop=True)
@@ -73,9 +82,7 @@ def load_stacks(paths=(TRAINING_STACKS_PART_1, TRAINING_STACKS_PART_2)):
     Part 1 labels 3-30 Jun 8 hours late. Its `period` numbers are right (notebook 01, section 5), so
     those rows are moved back 8 hours to match them.
     """
-    stacks = pd.concat([pd.read_csv(path, index_col=0, parse_dates=["period_sgt"]) for path in paths],
-                       ignore_index=True)
-    stacks["period_sgt"] = stacks["period_sgt"].dt.tz_convert(timing.TZ)
+    stacks = read_csvs(paths, times=["period_sgt"], index_col=0)
     shifted = timing.trading_period(stacks["period_sgt"]) != stacks["period"]
     stacks.loc[shifted, "period_sgt"] -= pd.Timedelta(hours=8)
     if (timing.trading_period(stacks["period_sgt"]) != stacks["period"]).any():
