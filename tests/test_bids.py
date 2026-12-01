@@ -47,6 +47,13 @@ def test_each_rule_is_caught(bids, rule):
     assert any(breach.startswith(rule) for breach in validate_bids(bids))
 
 
+def test_energy_price_limit_can_be_changed_or_turned_off():
+    bids = changed(0, price=-300.0)  # charges at -$300 and discharges at $300
+    assert validate_bids(bids, energy_price_limit=300.0) == []
+    assert validate_bids(bids, energy_price_limit=299.99)[0].startswith("energy price beyond the limit: 2 rows")
+    assert validate_bids(changed(1, price=99999.0), energy_price_limit=float("inf")) == []
+
+
 def test_template_layout_round_trip():
     next_period = valid_bids().assign(period_sgt=T + timing.PERIOD_LENGTH)
     bids = pd.concat([valid_bids(), next_period], ignore_index=True)

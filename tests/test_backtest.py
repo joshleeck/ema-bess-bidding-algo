@@ -22,7 +22,7 @@ def test_revenue_is_price_times_mw_times_half_an_hour():
     prices = prices_table(energy=[100.0, 300.0], regulation=20.0)
     periods = prices["period_sgt"]
     bids = pd.concat([
-        bid_table(periods[:1], "Energy", 1, 5000.0, -10.0),  # charge 10 MW at $100: pays $500
+        bid_table(periods[:1], "Energy", 1, 200.0, -10.0),  # charge 10 MW at $100: pays $500
         bid_table(periods[1:], "Energy", 6, 0.0, 10.0),  # discharge 10 MW at $300: earns $1,500
         bid_table(periods, "Regulation", 1, 0.0, 90.0),  # 90 MW of regulation at $20: earns $900 a period
     ], ignore_index=True)

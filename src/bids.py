@@ -21,6 +21,10 @@ PRODUCTS = {  # template name -> short name used in column names, e.g. "primary_
     "Regulation": "regulation",
 }
 MAX_BANDS = {"Energy": 10, "Primary Reserve": 5, "Contingency Reserve": 5, "Regulation": 5}
+# Energy prices must be between minus this and plus this ($/MWh). It comes from the Singapore market rules:
+# RC383 5.2B.3.2-3, with the value in Appendix 6J (1 Jan 2026), J.1.7 and J.2. EMA's hackathon documents
+# don't give a limit. If EMA uses a different one, change it here; for no limit, use float("inf").
+ENERGY_PRICE_LIMIT = 4500.00
 TEMPLATE_KEYS = ["Trading Date", "Trading Period", "Product"]
 
 
@@ -35,14 +39,15 @@ def bid_table(period_sgt, product, band, price, mw):
     return bids[bids["mw"] != 0].reset_index(drop=True)
 
 
-def validate_bids(bids):
+def validate_bids(bids, energy_price_limit=ENERGY_PRICE_LIMIT):
     """Check bids against the offer rules. Returns a list of breaches; an empty list means valid.
 
     Rules come from the template's Instructions sheet and RC383 (Market Rules Chapter 6, section 5.2B).
-    Two of them are our reading until EMA confirms:
+    Three of them are our reading until EMA confirms:
     - the 100 MW limit counts charging and discharging bands together, plus all reserves;
     - charging uses bands 1-5 and discharging bands 6-10 (RC383; the template's own example puts
-      discharging in bands 1-3).
+      discharging in bands 1-3);
+    - energy prices are within `energy_price_limit` of $0 (see ENERGY_PRICE_LIMIT).
     """
     bids = bids.reset_index(drop=True)
     energy = bids["product"] == "Energy"
@@ -56,6 +61,7 @@ def validate_bids(bids):
         "band number out of range": ~bids["band"].between(1, bids["product"].map(MAX_BANDS)),
         "band listed twice": bids.duplicated(["period_sgt", "product", "band"]),
         "price not in whole cents": (cents - cents.round()).abs() > 1e-6,
+        "energy price beyond the limit": energy & (bids["price"].abs() > energy_price_limit),
         "0 MW band not priced at $0.00": (bids["mw"] == 0) & (bids["price"] != 0),
         "negative MW in a reserve product": ~energy & (bids["mw"] < 0),
         "charging outside bands 1-5": energy & (bids["mw"] < 0) & (bids["band"] > 5),
