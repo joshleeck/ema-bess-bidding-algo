@@ -21,10 +21,17 @@ PRODUCTS = {  # template name -> short name used in column names, e.g. "primary_
     "Regulation": "regulation",
 }
 MAX_BANDS = {"Energy": 10, "Primary Reserve": 5, "Contingency Reserve": 5, "Regulation": 5}
-# Energy prices must be between minus this and plus this ($/MWh). It comes from the Singapore market rules:
-# RC383 5.2B.3.2-3, with the value in Appendix 6J (1 Jan 2026), J.1.7 and J.2. EMA's hackathon documents
-# don't give a limit. If EMA uses a different one, change it here; for no limit, use float("inf").
-ENERGY_PRICE_LIMIT = 4500.00
+# The highest price for each product ($/MWh). Energy can also go down to minus its limit; the others can't
+# go below $0. EMA's hackathon documents don't give these limits. They come from the Singapore market rules:
+# RC383 5.2B.3 (energy), and Chapter 6 (1 Jul 2026) 5.3.4 (reserves) and 5.4.5 (regulation), with the values
+# in Appendix 6J (1 Jan 2026), J.1.7 and J.2. If EMA uses different ones, change them here; for no maximum,
+# use float("inf").
+PRICE_LIMITS = {
+    "Energy": 4500.00,
+    "Primary Reserve": 4250.00,
+    "Contingency Reserve": 3250.00,
+    "Regulation": 300.00,
+}
 TEMPLATE_KEYS = ["Trading Date", "Trading Period", "Product"]
 
 
@@ -39,7 +46,7 @@ def bid_table(period_sgt, product, band, price, mw):
     return bids[bids["mw"] != 0].reset_index(drop=True)
 
 
-def validate_bids(bids, energy_price_limit=ENERGY_PRICE_LIMIT):
+def validate_bids(bids, price_limits=PRICE_LIMITS):
     """Check bids against the offer rules. Returns a list of breaches; an empty list means valid.
 
     Rules come from the template's Instructions sheet and RC383 (Market Rules Chapter 6, section 5.2B).
@@ -47,7 +54,7 @@ def validate_bids(bids, energy_price_limit=ENERGY_PRICE_LIMIT):
     - the 100 MW limit counts charging and discharging bands together, plus all reserves;
     - charging uses bands 1-5 and discharging bands 6-10 (RC383; the template's own example puts
       discharging in bands 1-3);
-    - energy prices are within `energy_price_limit` of $0 (see ENERGY_PRICE_LIMIT).
+    - prices are within `price_limits`, and reserve prices aren't negative (see PRICE_LIMITS).
     """
     bids = bids.reset_index(drop=True)
     energy = bids["product"] == "Energy"
@@ -57,12 +64,17 @@ def validate_bids(bids, energy_price_limit=ENERGY_PRICE_LIMIT):
     cents = bids["price"] * 100
 
     breaches = {
+        # blanks need their own rule: "<" and ">" are False for a blank, so most other rules miss them
+        "blank value": bids.isna().any(axis=1),
+        "infinite price or MW": bids[["price", "mw"]].isin([float("inf"), float("-inf")]).any(axis=1),
         "unknown product": ~bids["product"].isin(list(PRODUCTS)),
         "band number out of range": ~bids["band"].between(1, bids["product"].map(MAX_BANDS)),
+        "band number not whole": bids["band"] % 1 != 0,
         "band listed twice": bids.duplicated(["period_sgt", "product", "band"]),
         "price not in whole cents": (cents - cents.round()).abs() > 1e-6,
-        "energy price beyond the limit": energy & (bids["price"].abs() > energy_price_limit),
+        "price beyond the limit": bids["price"].abs() > bids["product"].map(price_limits),
         "0 MW band not priced at $0.00": (bids["mw"] == 0) & (bids["price"] != 0),
+        "negative price in a reserve product": ~energy & (bids["price"] < 0),
         "negative MW in a reserve product": ~energy & (bids["mw"] < 0),
         "charging outside bands 1-5": energy & (bids["mw"] < 0) & (bids["band"] > 5),
         "discharging outside bands 6-10": energy & (bids["mw"] > 0) & (bids["band"] < 6),
@@ -100,7 +112,11 @@ def to_template(bids):
 
 
 def from_template(sheet):
-    """The template's "Bid Submission" layout -> bid table. Bands with a blank quantity are dropped."""
+    """The template's "Bid Submission" layout -> bid table.
+
+    Empty bands are dropped. A band with only a price or only a quantity is kept, so validate_bids
+    catches it.
+    """
     period_sgt = timing.period_start(sheet["Trading Date"], sheet["Trading Period"])
     bands = []
     for band in range(1, 11):
@@ -112,4 +128,4 @@ def from_template(sheet):
             "mw": sheet[f"Quantity {band} (MW)"].to_numpy(),
         }))
     bids = pd.concat(bands, ignore_index=True)
-    return bids.dropna(subset=["mw"]).reset_index(drop=True)
+    return bids.dropna(subset=["price", "mw"], how="all").reset_index(drop=True)
