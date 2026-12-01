@@ -59,6 +59,11 @@ def best_schedule(prices, split="even"):
     if not lp.success:
         raise RuntimeError(lp.message)
     charge, discharge, _, _ = np.split(lp.x.round(6), 4)  # rounding drops solver noise
+    # When energy prices are far enough below $0 (about -12 x the best reserve price), the LP can charge and
+    # discharge at once, to waste energy. The market doesn't allow that (RC383 3.1.2b), and the net MW
+    # wouldn't match the planned SOC. Every price seen is positive, so just stop.
+    if (np.minimum(charge, discharge) > 0).any():
+        raise ValueError("the best schedule charges and discharges in the same period")
     return discharge - charge, reserve_prices.idxmax(axis=1).to_numpy()
 
 
