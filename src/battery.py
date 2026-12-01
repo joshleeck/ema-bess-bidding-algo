@@ -1,9 +1,12 @@
-"""The competition battery (BESS): its parameters and how its state of charge (SOC) moves.
+"""The competition battery (BESS): its parameters, how its state of charge (SOC) moves, and how much
+reserve its SOC can back.
 
 Parameters come from the template's Assumptions sheet. SOC is in MWh. Energy MW use the market's
 sign convention: positive = discharging (selling), negative = charging (buying). Holding reserve or
 regulation does not change SOC (EMA assumes 0 MWh activation).
 """
+
+import numpy as np
 
 POWER_MW = 100.0  # energy + all reserves offered in a period must fit within this
 CAPACITY_MWH = 100.0
@@ -22,6 +25,11 @@ EFFICIENCY_SPLITS = {
 }
 # Plans made for this split stay within the SOC limits whichever split EMA uses (notebook 02, section 3).
 SAFE_SPLIT = "all_on_discharge"
+
+# Whether reserves (including regulation) need SOC behind them. The real market has required it since
+# 12 Aug 2025 (RC386; see reserve_limits), but the hackathon documents don't mention it, so it's unconfirmed.
+# If EMA doesn't apply it, set this to False. Our bids and the backtests both follow it.
+RESERVE_HEADROOM = True
 
 
 def max_charge_mw(soc, split="even"):
@@ -61,3 +69,44 @@ def run(energy_mw, split="even"):
         delivered.append(mw)
         soc_at_end.append(soc)
     return delivered, soc_at_end
+
+
+def reserve_limits(split="even"):
+    """RC386's four limits on the reserves held in a period (Appendix 6D, D.19A.1-4).
+
+    Returns one tuple per limit, ((primary, contingency, regulation), start, end, constant), meaning:
+
+        MWh the reserves need   primary x its MW + contingency x its MW + regulation x its MW
+        <= MWh there is         start x SOC at the start + end x SOC at the end + constant
+
+    RC386 also counts the period's energy. Here, that is already in the SOC at the end.
+    """
+    charge_eff, discharge_eff = EFFICIENCY_SPLITS[split]
+    out = 1 / discharge_eff  # MWh of SOC used per MWh delivered
+    return [
+        # 1. 30 min of regulation, with 10 min of primary and then 20 min of contingency
+        ((out * 10 / 60, out * 20 / 60, out * 30 / 60), 0, 1, -SOC_MIN_MWH),
+        # 2. the first 10 min of regulation and primary, when a third of the period's energy has moved
+        ((out * 10 / 60, 0, out * 10 / 60), 2 / 3, 1 / 3, -SOC_MIN_MWH),
+        # 3. 30 min of regulation and contingency
+        ((0, out * 30 / 60, out * 30 / 60), 0, 1, -SOC_MIN_MWH),
+        # 4. room to charge for 30 min of regulation (primary and contingency only discharge)
+        ((0, 0, charge_eff * 30 / 60), 0, -1, SOC_MAX_MWH),
+    ]
+
+
+def backed_share(reserve_mw, soc_at_end, split="even"):
+    """The share (0 to 1) of each period's reserves that SOC can back (see `reserve_limits`).
+
+    `reserve_mw` has a row each for primary, contingency and regulation, and a column for each period.
+    `soc_at_end` is from `run`. If they don't all fit, all three are cut by the same share.
+    """
+    soc_at_end = np.asarray(soc_at_end)
+    soc_at_start = np.append(SOC_START_MWH, soc_at_end[:-1])
+    share = np.ones(len(soc_at_end))
+    for mwh_per_mw, start, end, constant in reserve_limits(split):
+        need = np.dot(mwh_per_mw, reserve_mw)
+        room = np.maximum(start * soc_at_start + end * soc_at_end + constant, 0)
+        short = need > room
+        share[short] = np.minimum(share[short], room[short] / need[short])
+    return share

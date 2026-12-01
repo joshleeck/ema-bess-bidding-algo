@@ -3,9 +3,11 @@ import pytest
 from helpers import periods, prices_table
 
 from src.bidding import average_day_plan, average_day_prices, tightness_mw
+from src.bids import PRODUCTS
 
 # One past day with two periods: $100 at 00:00, then $500 at 00:30, which was short of capacity
 HISTORY = prices_table(energy=[100.0, 500.0]).assign(raw_capacity_margin_mw=[500.0, -50.0])
+PAID_RESERVES = HISTORY.assign(contingency_price=12.0, regulation_price=16.0)  # the same, with reserve prices
 WINDOW = periods(50)[48:]  # the same two times the next day
 
 
@@ -15,16 +17,20 @@ def forecasts_table(times, tightness):
                          "known_outage_mw_at_issue": 0.0})
 
 
-def planned_mw(history, window_tightness=None, window=WINDOW):
-    """Energy MW bid in each period of `window`. The past periods' forecast tightness is 7,000, then 8,000 MW,
-    so with the 00:30 shortage in HISTORY, a period is tight from 8,000 MW."""
+def plan(history, window_tightness=None, window=WINDOW, headroom=False):
+    """Our bids for `window`. The past periods' forecast tightness is 7,000, then 8,000 MW, so with the
+    00:30 shortage in HISTORY, a period is tight from 8,000 MW."""
     forecasts = None
     if window_tightness is not None:
         forecasts = forecasts_table(history["period_sgt"].tolist() + list(window),
                                     [7000.0, 8000.0] + window_tightness)
-    bids = average_day_plan(history, window, forecasts)
-    energy = bids[bids["product"] == "Energy"].set_index("period_sgt")["mw"]
-    return energy.reindex(window, fill_value=0.0).round(2).tolist()
+    return average_day_plan(history, window, forecasts, "all_on_discharge", headroom)
+
+
+def planned_mw(bids, window=WINDOW):
+    """The MW bid for each product (columns) in each period of `window` (rows)."""
+    return (bids.pivot_table(index="period_sgt", columns="product", values="mw", aggfunc="sum")
+            .reindex(index=window, columns=list(PRODUCTS)).fillna(0.0).round(2))
 
 
 def test_average_day_prices_take_the_median_at_each_time_of_day():
@@ -48,16 +54,33 @@ def test_tightness_is_net_demand_plus_known_outages():
     ([8000.0, 7000.0], [0.0, 76.5]),  # 00:00 is tight, so it can't buy; it sells 45 x 0.85 / 0.5 = 76.5 MW
 ])
 def test_tight_rule_cancels_charging_and_sells_only_what_is_left(window_tightness, expected):
-    assert planned_mw(HISTORY, window_tightness) == expected
+    assert planned_mw(plan(HISTORY, window_tightness))["Energy"].tolist() == expected
 
 
-def test_a_later_forecast_never_changes_an_earlier_bid():
+@pytest.mark.parametrize("headroom", [True, False])
+def test_a_later_forecast_never_changes_an_earlier_bid(headroom):
     # two days to bid for; the only difference is the second day's 00:00 forecast (calm, then tight)
     two_days = WINDOW.append(periods(98)[96:])
-    calm = planned_mw(HISTORY, [7000.0, 7000.0, 7000.0, 7000.0], two_days)
-    tight = planned_mw(HISTORY, [7000.0, 7000.0, 9000.0, 7000.0], two_days)
-    assert tight[:2] == calm[:2]
-    assert tight[2:] != calm[2:]
+    calm = planned_mw(plan(PAID_RESERVES, [7000.0, 7000.0, 7000.0, 7000.0], two_days, headroom), two_days)
+    tight = planned_mw(plan(PAID_RESERVES, [7000.0, 7000.0, 9000.0, 7000.0], two_days, headroom), two_days)
+    assert tight[:2].equals(calm[:2])  # every product, not just energy
+    assert not tight[2:].equals(calm[2:])
+
+
+def test_reserves_are_planned_again_after_the_tight_rule_cancels_charging():
+    # At $1,000, regulation is worth more than energy. With headroom, it's worth charging at 00:00, so that
+    # SOC can back more of it. If 00:00 is tight, the battery can't charge and stays at 50 MWh. That backs
+    # only 45 x 0.85 / 0.5 h = 76.5 MW, so it must offer less regulation than it planned.
+    history = HISTORY.assign(energy_price=100.0, regulation_price=1000.0)
+    calm = planned_mw(plan(history, [7000.0, 7000.0], headroom=True))
+    tight = planned_mw(plan(history, [8000.0, 7000.0], headroom=True))
+    assert calm["Energy"].iloc[0] < 0
+    assert (calm["Regulation"] > 76.5).all()
+    assert tight["Energy"].tolist() == [0.0, 0.0]
+    assert tight["Regulation"].tolist() == [76.5, 76.5]
+    # without headroom, SOC doesn't matter, so it never charges and always offers all 100 MW
+    without = planned_mw(plan(history, [8000.0, 7000.0], headroom=False))
+    assert without["Regulation"].tolist() == [100.0, 100.0]
 
 
 def test_forecasts_must_cover_past_shortages():
@@ -69,4 +92,4 @@ def test_forecasts_must_cover_past_shortages():
 
 def test_no_period_is_tight_without_a_past_shortage():
     no_shortage = HISTORY.assign(raw_capacity_margin_mw=500.0)
-    assert planned_mw(no_shortage, [9999.0, 9999.0]) == [-27.65, 100.0]
+    assert planned_mw(plan(no_shortage, [9999.0, 9999.0]))["Energy"].tolist() == [-27.65, 100.0]

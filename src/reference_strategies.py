@@ -34,7 +34,8 @@ def fixed_arbitrage(history, periods, hours=2, split="even"):
     asked_mw = np.select([period.isin(average.index[:n]), period.isin(average.index[-n:])],
                          [-battery.POWER_MW, battery.POWER_MW], default=0.0)
     energy_mw, _ = battery.run(asked_mw, split)
-    return schedule_bids(periods, energy_mw)
+    return schedule_bids(periods, pd.DataFrame({"energy_mw": energy_mw,
+                                                "regulation_mw": battery.POWER_MW - np.abs(energy_mw)}))
 
 
 def threshold_arbitrage(history, periods, mw=50.0):
@@ -47,11 +48,10 @@ def threshold_arbitrage(history, periods, mw=50.0):
     ], ignore_index=True)
 
 
-def perfect_foresight(prices, split="even"):
+def perfect_foresight(prices, split="even", headroom=battery.RESERVE_HEADROOM):
     """Upper bound: the most revenue possible if every price in `prices` were known in advance.
 
     Not a strategy: it reads the prices it is scored on. Its bids always clear, so evaluate() reproduces
-    the best schedule.
+    the best schedule, apart from rounding the reserve MW down (RESERVE_DECIMALS).
     """
-    energy_mw, reserve = best_schedule(prices, split)
-    return schedule_bids(prices["period_sgt"], energy_mw, reserve)
+    return schedule_bids(prices["period_sgt"], best_schedule(prices, split, headroom))

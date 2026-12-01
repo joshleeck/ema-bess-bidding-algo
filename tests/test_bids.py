@@ -28,6 +28,11 @@ def changed(row, **values):
     return bids
 
 
+def breached_rules(bids, **settings):
+    """The names of the rules that `bids` break, with the given validate_bids settings."""
+    return [breach.split(":")[0] for breach in validate_bids(bids, **settings)]
+
+
 def test_valid_bids_pass():
     assert validate_bids(valid_bids()) == []
 
@@ -48,13 +53,38 @@ def test_valid_bids_pass():
     (changed(2, mw=0.0, price=5.0), "0 MW band not priced at $0.00"),
     (changed(2, price=-0.01), "negative price in a reserve product"),
     (changed(2, mw=-30.0), "negative MW in a reserve product"),
+    (changed(2, mw=29.95), "too many decimals in a reserve MW"),
     (changed(0, band=7), "charging outside bands 1-5"),
     (changed(1, band=5), "discharging outside bands 6-10"),
     (changed(1, price=50.0), "prices not rising with band number"),
-    (changed(2, mw=31.0), "energy + reserves over 100 MW"),
+    (changed(1, price=100.0), "discharging not priced above charging"),
+    (changed(0, mw=-71.0), "energy + reserves over 100 MW"),  # 71 MW of charging + 30 MW of regulation
+    (changed(2, mw=31.0), "charging + discharging + reserves over 100 MW"),
 ])
 def test_each_rule_is_caught(bids, rule):
-    assert any(breach.startswith(rule) for breach in validate_bids(bids))
+    assert rule in breached_rules(bids, reserve_decimals=1, skip=())
+
+
+def test_skipping_a_rule_keeps_the_templates_own_rules():
+    # Discharging in band 2 breaks only RC383's band numbers. If it's also priced below charging, it breaks
+    # the template's rule too.
+    band_rule = "discharging outside bands 6-10"
+    assert breached_rules(changed(1, band=2), skip=()) == [band_rule]
+    assert breached_rules(changed(1, band=2), skip=(band_rule,)) == []
+    below_charging = valid_bids().assign(band=[2, 1, 1], price=[100.0, 50.0, 0.0])
+    assert breached_rules(below_charging, skip=(band_rule,)) == ["discharging not priced above charging"]
+
+    # 60 MW of charging, 60 MW of discharging and 40 MW of regulation is 160 MW, but at most 100 MW can clear.
+    strict_rule = "charging + discharging + reserves over 100 MW"
+    both_ways = valid_bids().assign(mw=[-60.0, 60.0, 40.0])
+    assert breached_rules(both_ways, skip=()) == [strict_rule]
+    assert breached_rules(both_ways, skip=(strict_rule,)) == []
+    over = both_ways.assign(mw=[-60.0, 60.0, 41.0])
+    assert breached_rules(over, skip=(strict_rule,)) == ["energy + reserves over 100 MW"]
+
+
+def test_reserve_decimals_can_be_changed():
+    assert breached_rules(changed(2, mw=29.95), reserve_decimals=2) == []
 
 
 def test_price_limits_can_be_changed_or_turned_off():
@@ -92,4 +122,4 @@ def test_template_example_reads_but_breaks_rc383_band_numbering():
     assert len(bids) == 9  # 1 Nov period 1: 3 energy bands and 2 bands for each reserve
     assert (bids["period_sgt"] == T).all()
     # the example discharges in bands 1-3; RC383 says bands 6-10 (one of our questions for EMA)
-    assert [breach.split(":")[0] for breach in validate_bids(bids)] == ["discharging outside bands 6-10"]
+    assert breached_rules(bids, skip=()) == ["discharging outside bands 6-10"]
