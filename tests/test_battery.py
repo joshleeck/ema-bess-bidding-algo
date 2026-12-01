@@ -78,3 +78,7 @@ def test_backed_share_depends_on_soc():
     split = "all_on_discharge"
     assert battery.backed_share(regulation, soc_at_end, split) == pytest.approx([0.765, 0.0, 0.0])
     assert battery.backed_share(contingency, soc_at_end, split) == pytest.approx([0.765, 0.0, 1.0])
+
+
+def test_backed_share_handles_empty_input():
+    assert battery.backed_share(np.zeros((3, 0)), []).tolist() == []

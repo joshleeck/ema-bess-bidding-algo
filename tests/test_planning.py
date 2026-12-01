@@ -3,7 +3,9 @@ import pytest
 from helpers import periods, prices_table
 
 from src.backtest import evaluate
+from src.bids import validate_bids
 from src.planning import best_schedule, schedule_bids
+from src.rules import Rules
 
 
 def test_a_plan_that_charges_and_discharges_at_once_is_refused():
@@ -27,10 +29,9 @@ def test_schedule_bids_always_clear_and_use_all_100_mw():
     assert results["contingency_mw"].tolist() == [0.0, 100.0, 0.0]
 
 
-def test_schedule_bids_round_reserves_down(monkeypatch):
-    monkeypatch.setattr("src.planning.RESERVE_DECIMALS", 1)
+def test_schedule_bids_round_reserves_down():
     schedule = pd.DataFrame({"energy_mw": [0.0, 0.0], "regulation_mw": [76.58, 22.9999999]})
-    assert schedule_bids(periods(2), schedule)["mw"].tolist() == [76.5, 23.0]  # 22.9999999 is solver noise
+    assert schedule_bids(periods(2), schedule, reserve_decimals=1)["mw"].tolist() == [76.5, 23.0]  # 22.9999999 is solver noise
 
 
 @pytest.mark.parametrize("headroom", [True, False])
@@ -51,3 +52,23 @@ def test_primary_needs_soc_in_the_first_10_minutes_of_charging():
     prices = prices_table(energy=[500.0, 100.0], primary=3.0)
     plan = best_schedule(prices, "all_on_discharge", headroom=True, energy_mw=[76.5, -20.0])
     assert plan["primary_mw"].tolist() == pytest.approx([0.0, 17.0])
+
+
+def test_best_schedule_respects_optional_battery_ramp_limits():
+    prices = prices_table(energy=[100.0, 500.0, 500.0])
+    # Starting from 0 MW with 0.42 up & down ramp: can charge at most 42 MW in period 0,
+    # then rise by at most 42 MW (to 0 MW) in period 1, then discharge at most 42 MW in period 2.
+    rules = Rules(battery_up_ramp_share=0.42, battery_down_ramp_share=0.42, reserve_headroom=False)
+    plan = best_schedule(prices, "all_on_discharge", rules=rules)
+    energy = plan["energy_mw"].to_numpy()
+    assert energy[0] >= -42.0 - 1e-6
+    assert (energy[1:] - energy[:-1]).max() <= 42.0 + 1e-6
+    assert (energy[1:] - energy[:-1]).min() >= -42.0 - 1e-6
+
+
+def test_schedule_bids_at_six_decimals_never_exceeds_100_mw():
+    # Regression test: rounding LP outputs up to 6 decimals pushed 4-product sums past 100 MW.
+    prices = prices_table(energy=[100.0, 500.0, 150.0], primary=5.0, contingency=12.0, regulation=16.0)
+    rules = Rules(reserve_decimals=6, reserve_headroom=True)
+    bids = schedule_bids(prices["period_sgt"], best_schedule(prices, "even", rules=rules), rules=rules)
+    assert validate_bids(bids, rules=rules) == []

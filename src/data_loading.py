@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from src import rules as rule_config
 from src import timing
 
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -94,3 +95,23 @@ def load_stacks(paths=(TRAINING_STACKS_PART_1, TRAINING_STACKS_PART_2)):
     columns = ["period_sgt", "facility_id", "product", "band", "price", "mw", "available_mw", "outage_status"]
     stacks = stacks[columns].sort_values(["period_sgt", "facility_id", "product", "band"])
     return stacks.reset_index(drop=True)
+
+
+def available_stacks(stacks, trading_time, rules=None):
+    """Return only the rows of `stacks` available when bidding for `trading_time` (28-day delay rule).
+
+    Under `rules.stack_delay_mode == "trading_date"` (default, matching EMA's email and template):
+    bids for trading date D may use stacks for trading dates up to D - 28 calendar days.
+    Under `"publication_time"` (conservative reading of EMA's CSV column, which sits 28d 8h after
+    `period_sgt`): only stacks published by gate closure (`trading_time - 65 min`) are kept.
+    """
+    active = rules or rule_config.DEFAULT
+    target = timing.to_sgt([trading_time])[0]
+    period_sgt = timing.to_sgt(stacks["period_sgt"])
+    if active.stack_delay_mode == "trading_date":
+        cutoff_date = target.normalize() - timing.STACK_DELAY
+        keep = period_sgt.normalize() <= cutoff_date
+    else:
+        published = period_sgt + timing.STACK_DELAY + timing.PUBLICATION_OFFSET
+        keep = published <= target - timing.GATE_CLOSURE
+    return stacks.loc[keep].reset_index(drop=True)

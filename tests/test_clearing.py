@@ -4,6 +4,7 @@ from helpers import market_inputs, no_bids, offers_table, prices_table
 
 from src.bids import bid_table
 from src.clearing import RAMP_SHARE, clear_market, clear_period, clear_price_taker
+from src.rules import Rules
 
 NO_RESERVES = {"Primary Reserve": 0.0, "Contingency Reserve": 0.0, "Regulation": 0.0}
 
@@ -199,3 +200,38 @@ def test_our_battery_has_no_ramp_limit():
     bids = pd.concat([bid_table(times[:1], "Energy", 1, 5000.0, -100.0),
                       bid_table(times[1:], "Energy", 6, 0.0, 100.0)], ignore_index=True)
     assert clear_market(bids, system, stacks)["energy_mw"].tolist() == pytest.approx([-100.0, 100.0])
+
+
+def test_optional_battery_up_ramp_caps_discharge_and_stays_feasible_on_charge_stop():
+    offers = offers_table(("A", "Energy", 20.0, 500.0, 500.0))
+    stacks, system = market_inputs(offers, net_demand_mw=[200.0, 200.0, 200.0])
+    times = system["period_sgt"]
+    rules = Rules(battery_up_ramp_share=0.42)
+
+    # Period 1: idle (0 MW). Period 2: bids +100 MW discharge -> capped at 42 MW.
+    # Period 3: bids +100 MW discharge -> can rise another 42 MW to 84 MW.
+    bids = bid_table(times[1:], "Energy", 6, 0.0, 100.0)
+    cleared = clear_market(bids, system, stacks, rules=rules)
+    assert cleared["energy_mw"].tolist() == pytest.approx([0.0, 42.0, 84.0])
+    assert cleared["energy_price"].tolist() == pytest.approx([20.0, 20.0, 20.0])
+
+    # Stopping a -100 MW charge with no charging bid in period 2 cannot meet -100 + 42 = -58 MW;
+    # RC383 D.19.1.1A violation slack keeps the LP feasible without distorting the $20 market price.
+    stop_charge = bid_table(times[:1], "Energy", 1, 4500.0, -100.0)
+    cleared_stop = clear_market(stop_charge, system.iloc[:2], stacks, rules=rules)
+    assert cleared_stop["energy_mw"].tolist() == pytest.approx([-100.0, 0.0])
+    assert cleared_stop["energy_price"].tolist() == pytest.approx([20.0, 20.0])
+
+
+def test_optional_battery_down_ramp_caps_fall():
+    offers = offers_table(("A", "Energy", 20.0, 500.0, 500.0))
+    stacks, system = market_inputs(offers, net_demand_mw=[200.0, 200.0])
+    times = system["period_sgt"]
+    rules = Rules(battery_down_ramp_share=0.42)
+    # Period 1: discharges 100 MW. Period 2: offers to charge -100 MW (no discharge bid) ->
+    # down-ramp wants >= +58 MW, so LP holds at 0 MW via slack rather than charging further.
+    bids = pd.concat([bid_table(times[:1], "Energy", 6, 0.0, 100.0),
+                      bid_table(times[1:], "Energy", 1, 4500.0, -100.0)], ignore_index=True)
+    cleared = clear_market(bids, system, stacks, rules=rules)
+    assert cleared["energy_mw"].tolist() == pytest.approx([100.0, 0.0])
+    assert cleared["energy_price"].tolist() == pytest.approx([20.0, 20.0])

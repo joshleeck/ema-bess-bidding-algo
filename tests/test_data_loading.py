@@ -1,6 +1,7 @@
 import pandas as pd
 
-from src.data_loading import load_forecasts
+from src.data_loading import available_stacks, load_forecasts
+from src.rules import Rules
 
 
 def write_forecasts(path, date, load_mw):
@@ -28,3 +29,20 @@ def test_load_forecasts_combines_files_in_time_order(tmp_path):
     november = write_forecasts(tmp_path / "november.csv", "2026-11-01", {"10:00": 7100.0})
     october = write_forecasts(tmp_path / "october.csv", "2026-10-31", {"10:00": 7000.0})
     assert load_forecasts([november, october])["forecast_load_mw"].tolist() == [7000.0, 7100.0]
+
+
+def test_available_stacks_enforces_28_day_delay_under_both_modes():
+    stacks = pd.DataFrame({
+        "period_sgt": pd.DatetimeIndex([
+            "2026-11-02 02:30+08:00",  # +28d 8h = 30 Nov 10:30 (before 10:55 gate closure)
+            "2026-11-02 03:00+08:00",  # +28d 8h = 30 Nov 11:00 (after 10:55 gate closure)
+            "2026-11-02 23:30+08:00",  # same trading date 2 Nov (allowed under trading_date mode)
+            "2026-11-03 00:00+08:00",  # 3 Nov: too new for 30 Nov under both modes
+        ]),
+        "mw": [10.0, 20.0, 30.0, 40.0],
+    })
+    by_date = available_stacks(stacks, "2026-11-30 12:00", Rules(stack_delay_mode="trading_date"))
+    assert by_date["mw"].tolist() == [10.0, 20.0, 30.0]
+
+    by_pub = available_stacks(stacks, "2026-11-30 12:00", Rules(stack_delay_mode="publication_time"))
+    assert by_pub["mw"].tolist() == [10.0]

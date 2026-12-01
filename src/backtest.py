@@ -7,6 +7,7 @@ for; strategies only ever see what came before the window.
 import pandas as pd
 
 from src import battery, timing
+from src import rules as rule_config
 from src.bids import PRODUCTS, RESERVES, validate_bids
 from src.clearing import clear_price_taker
 
@@ -25,34 +26,35 @@ def split_window(prices, start, end):
     return prices[times < start], window
 
 
-def backtest(strategy, prices, start, end, split="even", clear=clear_price_taker,
-             headroom=battery.RESERVE_HEADROOM):
+def backtest(strategy, prices, start, end, split=None, clear=clear_price_taker,
+             headroom=None, rules=None):
     """Bid with `strategy` for the window [start, end), then score the bids.
 
     The strategy gets the prices before `start` and the list of periods to bid for, as in November,
     when we bid without seeing any November outcome. The window's prices are used only for scoring.
-    `clear` is how the bids clear (see `evaluate`). `headroom` is for scoring only (see `settle`): a
-    strategy that plans with it takes its own.
+    `clear` is how the bids clear (see `evaluate`). `headroom`, `split` and `rules` are for scoring
+    and validation only: a strategy that plans with them takes its own (via functools.partial).
     """
     history, window = split_window(prices, start, end)
     bids = strategy(history, window["period_sgt"])
-    return evaluate(bids, window, split, clear, headroom)
+    return evaluate(bids, window, split, clear, headroom, rules)
 
 
-def evaluate(bids, prices, split="even", clear=clear_price_taker, headroom=battery.RESERVE_HEADROOM):
+def evaluate(bids, prices, split=None, clear=clear_price_taker, headroom=None, rules=None):
     """Score `bids` over the periods in `prices` (load_prices). Returns one row per period (see `settle`).
 
     `clear` is a function clear(bids, prices) that returns the clearing table. By default, our bids don't
     move prices. To clear the market again with them, pass
     partial(clear_market, stacks=load_stacks(), history=load_prices()).
     """
-    breaches = validate_bids(bids)
+    active = rules or rule_config.DEFAULT
+    breaches = validate_bids(bids, rules=active)
     if breaches:
         raise ValueError("invalid bids:\n" + "\n".join(breaches))
-    return settle(clear(bids, prices), split, headroom)
+    return settle(clear(bids, prices), split, headroom, active)
 
 
-def settle(cleared, split="even", headroom=battery.RESERVE_HEADROOM):
+def settle(cleared, split=None, headroom=None, rules=None):
     """Deliver the cleared MW period by period, as far as SOC allows, and work out revenue.
 
     The periods must be consecutive and in time order, because SOC carries over from one to the next.
@@ -66,6 +68,10 @@ def settle(cleared, split="even", headroom=battery.RESERVE_HEADROOM):
         {product}_revenue   price x MW x 0.5 h ($); charging is negative
         revenue             total for the period ($)
     """
+    active = rules or rule_config.DEFAULT
+    split = active.evaluation_split if split is None else split
+    headroom = active.reserve_headroom if headroom is None else headroom
+
     timing.check_consecutive(cleared["period_sgt"])
     out = cleared.copy()
     out["cleared_energy_mw"] = out["energy_mw"]
