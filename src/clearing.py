@@ -69,15 +69,15 @@ def clear_market(bids, system, stacks, ramp_share=RAMP_SHARE):
 
     `system` has one row per period, for consecutive periods in time order: period_sgt, net_demand_mw
     and the three reserve requirements ({key}_requirement_mw), as in load_prices(). Any prices in it
-    are ignored. Every period in it must have offers in `stacks`.
+    are ignored. It needs at least one period, and every period must have offers in `stacks`.
     Periods are cleared in order, because a plant's energy can rise by at most `ramp_share` x its
     available MW from one period to the next. The first period has no ramp limit, and
     ramp_share=None turns the limit off.
     Returns the clearing table, plus the MW of each reserve requirement left unmet (unmet_{key}_mw,
     named as in load_prices()). An empty bid table gives the market without us.
     """
-    if (system["period_sgt"].diff().iloc[1:] != timing.PERIOD_LENGTH).any():
-        raise ValueError("system must hold consecutive periods, in time order")
+    if system.empty or (system["period_sgt"].diff().iloc[1:] != timing.PERIOD_LENGTH).any():
+        raise ValueError("system must hold one or more consecutive periods, in time order")
     # our bids join the offers as one more facility
     offers = pd.concat([stacks, bids.assign(facility_id=BATTERY)], ignore_index=True).groupby("period_sgt")
     rows, our_bands = [], []

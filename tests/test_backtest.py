@@ -5,10 +5,10 @@ import pytest
 from helpers import market_inputs, no_bids, offers_table, prices_table
 
 from src import battery
-from src.backtest import evaluate, summarise
+from src.backtest import backtest, evaluate, summarise
 from src.bids import bid_table
 from src.clearing import clear_market
-from src.reference_strategies import perfect_foresight
+from src.reference_strategies import all_in, perfect_foresight
 
 
 def test_no_bids_earn_nothing():
@@ -56,6 +56,12 @@ def test_invalid_bids_are_refused():
     prices = prices_table(energy=[100.0])
     with pytest.raises(ValueError, match="over 100 MW"):
         evaluate(bid_table(prices["period_sgt"], "Regulation", 1, 0.0, 101.0), prices)
+
+
+def test_a_window_without_prices_is_refused():
+    prices = prices_table(energy=[100.0])  # 1 Nov only
+    with pytest.raises(ValueError, match="no prices"):
+        backtest(partial(all_in, product="Regulation"), prices, "2026-12-01", "2027-01-01")
 
 
 def test_perfect_foresight_charges_just_enough_to_discharge_at_full_power():

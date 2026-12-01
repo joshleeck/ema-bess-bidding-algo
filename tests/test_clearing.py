@@ -148,11 +148,12 @@ def test_ramp_limit_holds_back_a_plant_that_was_off():
     assert no_limit["energy_price"].tolist() == pytest.approx([20.0, 30.0])
 
 
-def test_clear_market_needs_consecutive_periods():
+@pytest.mark.parametrize("rows", [[0, 2], []])  # 00:00 and 01:00, and no periods at all
+def test_clear_market_needs_consecutive_periods(rows):
     offers = offers_table(("A", "Energy", 20.0, 100.0, 100.0))
     stacks, system = market_inputs(offers, net_demand_mw=[50.0, 50.0, 50.0])
-    with pytest.raises(ValueError):
-        clear_market(no_bids(system["period_sgt"]), system.iloc[[0, 2]], stacks)  # 00:00 and 01:00
+    with pytest.raises(ValueError, match="one or more consecutive periods"):
+        clear_market(no_bids(system["period_sgt"]), system.iloc[rows], stacks)
 
 
 # clear_market with our bids in it

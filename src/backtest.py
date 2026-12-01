@@ -19,7 +19,10 @@ def split_window(prices, start, end):
     """
     start, end = pd.Timestamp(start, tz=timing.TZ), pd.Timestamp(end, tz=timing.TZ)
     times = prices["period_sgt"]
-    return prices[times < start], prices[(times >= start) & (times < end)].reset_index(drop=True)
+    window = prices[(times >= start) & (times < end)].reset_index(drop=True)
+    if window.empty:  # such as November, which has no prices: at fixed prices, any bids would earn $0
+        raise ValueError(f"no prices from {start} up to {end}")
+    return prices[times < start], window
 
 
 def backtest(strategy, prices, start, end, split="even", clear=clear_price_taker):
