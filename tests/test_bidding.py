@@ -27,9 +27,11 @@ def planned_mw(history, window_tightness=None, window=WINDOW):
     return energy.reindex(window, fill_value=0.0).round(2).tolist()
 
 
-def test_average_day_prices_average_each_time_of_day():
-    history = pd.concat([prices_table(energy=[100.0, 10.0]), prices_table(energy=[300.0, 30.0])])
-    assert average_day_prices(history, WINDOW)["energy_price"].tolist() == [200.0, 20.0]
+def test_average_day_prices_take_the_median_at_each_time_of_day():
+    # three days; the $5,000 jump at 00:00 would make that time's mean $1,800
+    days = [[100.0, 10.0], [5000.0, 30.0], [300.0, 20.0]]
+    history = pd.concat([prices_table(energy=day) for day in days])
+    assert average_day_prices(history, WINDOW)["energy_price"].tolist() == [300.0, 20.0]
 
 
 def test_tightness_is_net_demand_plus_known_outages():
