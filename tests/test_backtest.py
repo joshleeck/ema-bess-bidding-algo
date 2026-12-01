@@ -58,6 +58,13 @@ def test_invalid_bids_are_refused():
         evaluate(bid_table(prices["period_sgt"], "Regulation", 1, 0.0, 101.0), prices)
 
 
+@pytest.mark.parametrize("rows", [[1, 0, 2], [0, 2], [0, 0, 1]])  # out of order, one missing, one repeated
+def test_periods_that_are_not_consecutive_are_refused(rows):
+    prices = prices_table(energy=[100.0, 200.0, 300.0]).iloc[rows]
+    with pytest.raises(ValueError, match="one or more consecutive periods"):
+        evaluate(no_bids(prices["period_sgt"]), prices)
+
+
 def test_a_window_without_prices_is_refused():
     prices = prices_table(energy=[100.0])  # 1 Nov only
     with pytest.raises(ValueError, match="no prices"):

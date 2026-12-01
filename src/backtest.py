@@ -41,7 +41,8 @@ def evaluate(bids, prices, split="even", clear=clear_price_taker):
     """Score `bids` over the periods in `prices` (load_prices). Returns one row per period (see `settle`).
 
     `clear` is a function clear(bids, prices) that returns the clearing table. By default, our bids don't
-    move prices. To clear the market again with them, pass partial(clear_market, stacks=stacks).
+    move prices. To clear the market again with them, pass
+    partial(clear_market, stacks=load_stacks(), history=load_prices()).
     """
     breaches = validate_bids(bids)
     if breaches:
@@ -52,6 +53,7 @@ def evaluate(bids, prices, split="even", clear=clear_price_taker):
 def settle(cleared, split="even"):
     """Deliver the cleared energy period by period, as far as SOC allows, and work out revenue.
 
+    The periods must be consecutive and in time order, because SOC carries over from one to the next.
     Takes the clearing table and adds:
         cleared_energy_mw   energy MW the market cleared
         energy_mw           energy MW the battery could deliver (now used for revenue)
@@ -60,6 +62,7 @@ def settle(cleared, split="even"):
         {product}_revenue   price x MW x 0.5 h ($); charging is negative
         revenue             total for the period ($)
     """
+    timing.check_consecutive(cleared["period_sgt"])
     out = cleared.copy()
     out["cleared_energy_mw"] = out["energy_mw"]
 
