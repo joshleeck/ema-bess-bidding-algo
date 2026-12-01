@@ -7,7 +7,7 @@ for; strategies only ever see what came before the window.
 import pandas as pd
 
 from src import battery, timing
-from src.bids import PRODUCTS, validate_bids
+from src.bids import PRODUCTS, RESERVES, validate_bids
 from src.clearing import clear_price_taker
 
 
@@ -25,46 +25,58 @@ def split_window(prices, start, end):
     return prices[times < start], window
 
 
-def backtest(strategy, prices, start, end, split="even", clear=clear_price_taker):
+def backtest(strategy, prices, start, end, split="even", clear=clear_price_taker,
+             headroom=battery.RESERVE_HEADROOM):
     """Bid with `strategy` for the window [start, end), then score the bids.
 
     The strategy gets the prices before `start` and the list of periods to bid for, as in November,
     when we bid without seeing any November outcome. The window's prices are used only for scoring.
-    `clear` is how the bids clear (see `evaluate`).
+    `clear` is how the bids clear (see `evaluate`). `headroom` is for scoring only (see `settle`): a
+    strategy that plans with it takes its own.
     """
     history, window = split_window(prices, start, end)
     bids = strategy(history, window["period_sgt"])
-    return evaluate(bids, window, split, clear)
+    return evaluate(bids, window, split, clear, headroom)
 
 
-def evaluate(bids, prices, split="even", clear=clear_price_taker):
+def evaluate(bids, prices, split="even", clear=clear_price_taker, headroom=battery.RESERVE_HEADROOM):
     """Score `bids` over the periods in `prices` (load_prices). Returns one row per period (see `settle`).
 
     `clear` is a function clear(bids, prices) that returns the clearing table. By default, our bids don't
-    move prices. To clear the market again with them, pass partial(clear_market, stacks=stacks).
+    move prices. To clear the market again with them, pass
+    partial(clear_market, stacks=load_stacks(), history=load_prices()).
     """
     breaches = validate_bids(bids)
     if breaches:
         raise ValueError("invalid bids:\n" + "\n".join(breaches))
-    return settle(clear(bids, prices), split)
+    return settle(clear(bids, prices), split, headroom)
 
 
-def settle(cleared, split="even"):
-    """Deliver the cleared energy period by period, as far as SOC allows, and work out revenue.
+def settle(cleared, split="even", headroom=battery.RESERVE_HEADROOM):
+    """Deliver the cleared MW period by period, as far as SOC allows, and work out revenue.
 
-    Takes the clearing table and adds:
+    The periods must be consecutive and in time order, because SOC carries over from one to the next.
+    With `headroom`, the reserves are then cut to what SOC can back (battery.backed_share). Cuts come after
+    clearing, so they don't move prices. If the market was cleared again with our bids, the prices are only
+    approximate in any period with a cut.
+    Takes the clearing table, replaces its MW with the MW delivered (energy) or backed (reserves), and adds:
         cleared_energy_mw   energy MW the market cleared
-        energy_mw           energy MW the battery could deliver (now used for revenue)
-        soc_violation_mw    the shortfall between the two
+        soc_violation_mw    MW that were cut: energy and, with `headroom`, reserves
         soc_mwh             SOC at the end of the period
         {product}_revenue   price x MW x 0.5 h ($); charging is negative
         revenue             total for the period ($)
     """
+    timing.check_consecutive(cleared["period_sgt"])
     out = cleared.copy()
     out["cleared_energy_mw"] = out["energy_mw"]
 
     out["energy_mw"], out["soc_mwh"] = battery.run(out["cleared_energy_mw"], split)
     out["soc_violation_mw"] = (out["cleared_energy_mw"] - out["energy_mw"]).abs()
+    if headroom:
+        reserves = out[[f"{key}_mw" for key in RESERVES.values()]]
+        backed = reserves.mul(battery.backed_share(reserves.to_numpy().T, out["soc_mwh"], split), axis=0)
+        out[backed.columns] = backed
+        out["soc_violation_mw"] += (reserves - backed).sum(axis=1)
 
     for key in PRODUCTS.values():
         out[f"{key}_revenue"] = out[f"{key}_price"] * out[f"{key}_mw"] * battery.PERIOD_HOURS
@@ -76,7 +88,7 @@ def summarise(results):
     """Totals for one backtest: revenue by product ($), SOC breaches, energy discharged, revenue per day."""
     totals = {f"{key} revenue": results[f"{key}_revenue"].sum() for key in PRODUCTS.values()}
     totals["total revenue"] = results["revenue"].sum()
-    totals["SOC breach periods"] = (results["soc_violation_mw"] > 1e-6).sum()
+    totals["SOC breach periods"] = (results["soc_violation_mw"] > 0.001).sum()  # less is solver noise
     totals["MWh discharged"] = results["energy_mw"].clip(lower=0).sum() * battery.PERIOD_HOURS
     totals["revenue per day"] = totals["total revenue"] / results["period_sgt"].dt.date.nunique()
     return pd.Series(totals)

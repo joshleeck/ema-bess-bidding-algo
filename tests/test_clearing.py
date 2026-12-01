@@ -146,6 +146,11 @@ def test_ramp_limit_holds_back_a_plant_that_was_off():
     assert limited["energy_price"].tolist() == pytest.approx([20.0, 50.0])
     no_limit = clear_market(without_us, system, stacks, ramp_share=None)
     assert no_limit["energy_price"].tolist() == pytest.approx([20.0, 30.0])
+    # Period 2 on its own: it has the same limit only if `history` includes period 1.
+    with_history = clear_market(without_us, system.iloc[1:], stacks, history=system)
+    assert with_history["energy_price"].tolist() == pytest.approx([50.0])
+    without_history = clear_market(without_us, system.iloc[1:], stacks)
+    assert without_history["energy_price"].tolist() == pytest.approx([30.0])
 
 
 @pytest.mark.parametrize("rows", [[0, 2], []])  # 00:00 and 01:00, and no periods at all

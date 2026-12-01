@@ -12,23 +12,26 @@ from src.bids import PRODUCTS
 from src.planning import best_schedule, schedule_bids
 
 
-def average_day_plan(history, periods, forecasts=None, split=battery.SAFE_SPLIT):
+def average_day_plan(history, periods, forecasts=None, split=battery.SAFE_SPLIT,
+                     headroom=battery.RESERVE_HEADROOM):
     """Bid the best schedule for typical prices. With `forecasts`, also don't charge in tight periods.
 
     1. Forecast each price as its median in `history` at that time of day (average_day_prices).
-    2. Plan the best schedule for those prices (best_schedule).
+    2. Plan the best schedule for those prices (best_schedule). With `headroom`, SOC can back its reserves.
     3. If `forecasts` (load_forecasts) is given, cancel the charging planned in tight periods. A period
-       is tight if its tightness_mw is at or above tight_level. Then re-run the battery, so later
-       periods sell only the energy it still has. `forecasts` must cover both `periods` and the past
-       shortages in `history`, as load_forecasts() does.
+       is tight if its tightness_mw is at or above tight_level. `forecasts` must cover both `periods`
+       and the past shortages in `history`, as load_forecasts() does.
+    4. Re-run the battery, so it sells only the energy it still has, then choose the best reserves around
+       that energy.
     """
-    energy_mw, reserve = best_schedule(average_day_prices(history, periods), split)
+    prices = average_day_prices(history, periods)
+    energy_mw = best_schedule(prices, split, headroom)["energy_mw"]
     if forecasts is not None:
         tightness = tightness_mw(forecasts)
         tight = tightness.loc[periods] >= tight_level(history, tightness)
         energy_mw = np.where(tight, np.maximum(energy_mw, 0), energy_mw)
-        energy_mw, _ = battery.run(energy_mw, split)
-    return schedule_bids(periods, energy_mw, reserve)
+    energy_mw, _ = battery.run(energy_mw, split)
+    return schedule_bids(periods, best_schedule(prices, split, headroom, energy_mw))
 
 
 def average_day_prices(history, periods):

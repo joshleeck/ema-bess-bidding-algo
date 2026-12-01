@@ -18,6 +18,7 @@ A bidding algorithm for a hypothetical **100 MW / 100 MWh Battery Energy Storage
 5. [Strategy Description](#strategy-description)
 6. [Timing and No-Lookahead Compliance](#timing-and-no-lookahead-compliance)
 7. [BESS Operating Constraints](#bess-operating-constraints)
+8. [Rules EMA Hasn't Confirmed](#rules-ema-hasnt-confirmed)
 
 ---
 
@@ -55,7 +56,7 @@ Items marked *(planned)* don't exist yet.
 │   └── 05_reclearing_m3.ipynb           # strategies when our bids can move prices
 ├── src/
 │   ├── timing.py             # trading periods (48 a day, SGT)
-│   ├── battery.py            # BESS parameters and SOC arithmetic
+│   ├── battery.py            # BESS parameters, SOC arithmetic, and the reserves SOC can back
 │   ├── bids.py               # the bid table: offer-rule checks, template layout
 │   ├── data_loading.py       # read the EMA files
 │   ├── clearing.py           # clear our bids: at fixed prices, or by clearing the market again with them
@@ -123,7 +124,7 @@ The algorithm uses only information that would have been available at the time o
 | Pre-dispatch forecasts | Only forecasts available before **gate closure**, assumed to be **65 minutes before** the start of the trading period. Example: for a period starting 12:00 pm, only forecasts available by 10:55 am are used. |
 | Historical offer stacks | Assumed available **28 calendar days** after the trading date. Example: for bids on 30 November, only offer stacks for 2 November and earlier are used. |
 
-**Forecasts:** `load_forecasts()` in `src/data_loading.py` keeps only the latest forecast issued by gate closure for each period (tested in `tests/test_data_loading.py`). It never reads the training file's actual load and solar. It loads the Jul–Oct and November forecasts together, because November's tight level comes from how tight past shortages were forecast to be. `tests/test_bidding.py` also checks that a later forecast never changes an earlier bid.
+**Forecasts:** `load_forecasts()` in `src/data_loading.py` keeps only the latest forecast issued by gate closure for each period (tested in `tests/test_data_loading.py`). It never reads the training file's actual load and solar. It loads the Jul–Oct and November forecasts together, because November's tight level comes from how tight past shortages were forecast to be. `tests/test_bidding.py` also checks that a later forecast never changes an earlier bid, for any product.
 
 *Offer stacks: our strategy doesn't use them yet. When it does, describe here where the 28-day rule is enforced and tested.*
 
@@ -138,6 +139,26 @@ The hypothetical battery is **100 MW / 100 MWh**. Because dispatch and SOC are u
 - *Joint capacity allocation across Energy, Primary Reserve, Contingency Reserve and Regulation, avoiding commitments that cannot be delivered simultaneously*
 - *Round-trip efficiency, if applicable*
 - *SOC uncertainty, since SOC is determined by EMA's market simulation*
+
+## Rules EMA Hasn't Confirmed
+
+EMA's hackathon documents don't settle these rules, so we don't know if EMA will enforce them. By default we follow them all, except the last one, because breaking a rule could cost far more than following it. Each is a setting you can change in one place.
+
+| Rule | Where it comes from | Setting | If EMA doesn't use it |
+|---|---|---|---|
+| Reserves and regulation need SOC behind them: enough energy to deliver them, and for regulation also room to charge | RC386, part of the market rules since 12 Aug 2025 | `RESERVE_HEADROOM` in `src/battery.py` | `False` |
+| How the 15 % round-trip loss splits between charging and discharging (we plan for the safest case) | the template gives only the total | `SAFE_SPLIT` in `src/battery.py` | EMA's split (and pass it as `split` to `backtest()` or `evaluate()`) |
+| Highest and lowest prices for each product | RC383 5.2B.3, Chapter 6 and Appendix 6J | `PRICE_LIMITS` in `src/bids.py` | `float("inf")` |
+| Reserve MW to one decimal place | Chapter 6, 5.3.5 and 5.4.6 | `RESERVE_DECIMALS` in `src/bids.py` | `6` |
+| Charging only in bands 1–5, and discharging only in bands 6–10 | RC383 5.2B.2.4 (the template's example discharges in bands 1–3) | `SKIPPED_RULES` in `src/bids.py` | add `"charging outside bands 1-5"` and `"discharging outside bands 6-10"` |
+| The 100 MW limit counts charging and discharging bands together | our strictest reading of the template | `SKIPPED_RULES` | add `"charging + discharging + reserves over 100 MW"` |
+| Prices in whole cents, and \$0.00 for a 0 MW band | RC383 5.2B.3.1 and 5.2B.4 | `SKIPPED_RULES` | add `"price not in whole cents"` and `"0 MW band not priced at $0.00"` |
+| No negative prices for reserves | Chapter 6, 5.3.4 and 5.4.5 | `SKIPPED_RULES` | add `"negative price in a reserve product"` |
+| EMA clears the market again with our bids (off by default: backtests use fixed prices) | Call for Participation §10 | the `clear` option of `backtest()` and `evaluate()` | leave it out (to use it, see `evaluate()`) |
+
+- **Bids and checks:** `SKIPPED_RULES` only turns checks off. It doesn't change our bids, which meet all these rules anyway. The other settings in `src/` can change our bids too.
+- **Template rules always apply:** skipping the band or 100 MW rules above doesn't turn off the template's own rules. Discharging must still be priced above charging, and energy plus reserves must still fit within 100 MW.
+- **Backtests:** `RESERVE_HEADROOM` also sets how they're scored. To compare the two cases, pass `headroom=True` or `headroom=False` to the strategy and to `backtest()` or `evaluate()`. Notebooks 02, 04 and 05 were written without it, so they set `HEADROOM = False` at the top.
 
 ## Disclaimer
 
