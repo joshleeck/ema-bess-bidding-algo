@@ -13,12 +13,15 @@ from scipy import sparse
 from scipy.optimize import linprog
 
 from src import battery
-from src.bids import PRODUCTS, bid_table
+from src.bids import ENERGY_PRICE_LIMIT, PRODUCTS, bid_table
 
 # Bid prices that always cleared in the training data, so a planned schedule is what actually happens:
-# charge whenever the energy price is below $5,000 (far above any price seen, max ~$2,058), and
+# charge whenever the energy price is below $4,500 (far above any price seen, max ~$2,058), and
 # discharge or hold reserve whenever the price is above $0.00 (every price seen is positive).
-ALWAYS_CHARGE = 5000.00
+# If the market is cleared again with our bids (clear_market), and the plants can't cover both demand and
+# our charging, our charging bid sets the energy price. So would any price that always clears. What
+# protects us is not charging when tight (average_day_plan).
+ALWAYS_CHARGE = min(4500.00, ENERGY_PRICE_LIMIT)  # lower if the limit is lower, but never higher
 ALWAYS_CLEAR = 0.00
 
 
