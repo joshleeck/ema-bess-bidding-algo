@@ -20,9 +20,9 @@ from src.bids import PRODUCTS
 # $ per MW of a reserve requirement left unmet. These are the reserve price caps (notebook 01, section 3).
 SHORTFALL_PENALTIES = {"Primary Reserve": 750.0, "Contingency Reserve": 1000.0, "Regulation": 1200.0}
 
-# Ramp limit (RC383 D.19.1.1): the most a plant's energy can rise from one period to the next, as a share
-# of its available MW. EMA's stacks don't include ramp rates. This share reproduces EMA's prices in every
-# period from 1 Jul to 3 Oct (notebook 03, section 4).
+# Ramp limit (RC383 D.19.1.1): the most a synthetic plant's energy can rise from one period to the next, as
+# a share of its available MW. EMA's stacks don't include ramp rates. This share reproduces EMA's prices in
+# every period from 1 Jul to 3 Oct (notebook 03, section 4).
 RAMP_SHARE = 0.42
 # How many periods before the first one clear_market clears, to find what each plant was running at. A plant
 # back from an outage can run at up to 42 % of its available MW, then 84 %, then all of it, so we use two.
@@ -138,7 +138,6 @@ def clear_period(offers, net_demand_mw, requirements, last_energy=None, ramp_sha
     plant = offers["facility_id"].to_numpy()
     available = offers.groupby("facility_id")["available_mw"].first().drop(BATTERY, errors="ignore")
     plants = available.index  # every facility except our battery
-    no_unmet = np.zeros((len(plants), len(reserves)))  # plant rows don't involve the unmet MW
 
     # Variables: MW accepted from each band, then MW left unmet for each reserve. Each rule is a row
     # of coefficients on them: 1 where a variable counts towards the rule, 0 elsewhere.
@@ -148,13 +147,15 @@ def clear_period(offers, net_demand_mw, requirements, last_energy=None, ramp_sha
     # written as "-(accepted + unmet) <= -requirement", and its shadow price comes out negated.
     rules = [-np.hstack([[product == reserve for reserve in reserves], np.eye(len(reserves))])]
     limits = [[-requirements[reserve] for reserve in reserves]]
-    # One row per plant: all its bands, energy and reserves together, against its available MW.
-    rules.append(np.hstack([[plant == p for p in plants], no_unmet]))
-    limits.append(available)
-    if last_energy is not None and ramp_share is not None:
-        # One row per plant: its energy bands only, against its ramp limit.
-        rules.append(np.hstack([[(plant == p) & (product == "Energy") for p in plants], no_unmet]))
-        limits.append(last_energy.reindex(plants, fill_value=0.0) + ramp_share * available)
+    if len(plants) > 0:
+        no_unmet = np.zeros((len(plants), len(reserves)))  # plant rows don't involve the unmet MW
+        # One row per plant: all its bands, energy and reserves together, against its available MW.
+        rules.append(np.hstack([[plant == p for p in plants], no_unmet]))
+        limits.append(available)
+        if last_energy is not None and ramp_share is not None:
+            # One row per plant: its energy bands only, against its ramp limit.
+            rules.append(np.hstack([[(plant == p) & (product == "Energy") for p in plants], no_unmet]))
+            limits.append(last_energy.reindex(plants, fill_value=0.0) + ramp_share * available)
 
     lp = linprog(cost,
                  A_eq=[energy], b_eq=[net_demand_mw],

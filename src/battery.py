@@ -4,6 +4,9 @@ reserve its SOC can back.
 Parameters come from the template's Assumptions sheet. SOC is in MWh. Energy MW use the market's
 sign convention: positive = discharging (selling), negative = charging (buying). Holding reserve or
 regulation does not change SOC (EMA assumes 0 MWh activation).
+
+The functions here take the loss split as an argument. Which split to plan and score with, and whether
+reserves need SOC behind them (RC386), are settings in src/rules.py, because EMA hasn't confirmed them.
 """
 
 import numpy as np
@@ -26,25 +29,20 @@ EFFICIENCY_SPLITS = {
 # Plans made for this split stay within the SOC limits whichever split EMA uses (notebook 02, section 3).
 SAFE_SPLIT = "all_on_discharge"
 
-# Whether reserves (including regulation) need SOC behind them. The real market has required it since
-# 12 Aug 2025 (RC386; see reserve_limits), but the hackathon documents don't mention it, so it's unconfirmed.
-# If EMA doesn't apply it, set this to False. Our bids and the backtests both follow it.
-RESERVE_HEADROOM = True
 
-
-def max_charge_mw(soc, split="even"):
+def max_charge_mw(soc, split):
     """Most MW the battery can charge for a whole period, starting at `soc`, without passing SOC max."""
     charge_eff, _ = EFFICIENCY_SPLITS[split]
     return min(POWER_MW, max(0.0, (SOC_MAX_MWH - soc) / (charge_eff * PERIOD_HOURS)))
 
 
-def max_discharge_mw(soc, split="even"):
+def max_discharge_mw(soc, split):
     """Most MW the battery can discharge for a whole period, starting at `soc`, without passing SOC min."""
     _, discharge_eff = EFFICIENCY_SPLITS[split]
     return min(POWER_MW, max(0.0, (soc - SOC_MIN_MWH) * discharge_eff / PERIOD_HOURS))
 
 
-def step(soc, mw, split="even"):
+def step(soc, mw, split):
     """Run the battery at `mw` for one period, starting at `soc`.
 
     Returns (MW actually delivered, SOC at the end of the period). If `mw` would take SOC past a
@@ -58,7 +56,7 @@ def step(soc, mw, split="even"):
     return mw, soc - mw * PERIOD_HOURS * charge_eff
 
 
-def run(energy_mw, split="even"):
+def run(energy_mw, split):
     """Run the battery through consecutive periods at `energy_mw`, from the starting SOC (see `step`).
 
     Returns two lists, with one value per period: the MW delivered, and the SOC at the end (MWh).
@@ -71,7 +69,7 @@ def run(energy_mw, split="even"):
     return delivered, soc_at_end
 
 
-def reserve_limits(split="even"):
+def reserve_limits(split):
     """RC386's four limits on the reserves held in a period (Appendix 6D, D.19A.1-4).
 
     Returns one tuple per limit, ((primary, contingency, regulation), start, end, constant), meaning:
@@ -95,13 +93,15 @@ def reserve_limits(split="even"):
     ]
 
 
-def backed_share(reserve_mw, soc_at_end, split="even"):
+def backed_share(reserve_mw, soc_at_end, split):
     """The share (0 to 1) of each period's reserves that SOC can back (see `reserve_limits`).
 
     `reserve_mw` has a row each for primary, contingency and regulation, and a column for each period.
     `soc_at_end` is from `run`. If they don't all fit, all three are cut by the same share.
     """
-    soc_at_end = np.asarray(soc_at_end)
+    soc_at_end = np.asarray(soc_at_end, dtype=float)
+    if len(soc_at_end) == 0:
+        return np.array([], dtype=float)
     soc_at_start = np.append(SOC_START_MWH, soc_at_end[:-1])
     share = np.ones(len(soc_at_end))
     for mwh_per_mw, start, end, constant in reserve_limits(split):

@@ -8,12 +8,12 @@ SOC, without seeing any outcome.
 import numpy as np
 
 from src import battery, timing
+from src import rules as rule_config
 from src.bids import PRODUCTS
 from src.planning import best_schedule, schedule_bids
 
 
-def average_day_plan(history, periods, forecasts=None, split=battery.SAFE_SPLIT,
-                     headroom=battery.RESERVE_HEADROOM):
+def average_day_plan(history, periods, forecasts=None, split=None, headroom=None, rules=None):
     """Bid the best schedule for typical prices. With `forecasts`, also don't charge in tight periods.
 
     1. Forecast each price as its median in `history` at that time of day (average_day_prices).
@@ -24,14 +24,19 @@ def average_day_plan(history, periods, forecasts=None, split=battery.SAFE_SPLIT,
     4. Re-run the battery, so it sells only the energy it still has, then choose the best reserves around
        that energy.
     """
+    active = rules or rule_config.DEFAULT
+    split = active.planning_split if split is None else split
+    headroom = active.reserve_headroom if headroom is None else headroom
+    timing.check_increasing(periods)
+
     prices = average_day_prices(history, periods)
-    energy_mw = best_schedule(prices, split, headroom)["energy_mw"]
+    energy_mw = best_schedule(prices, split, headroom, rules=active)["energy_mw"]
     if forecasts is not None:
         tightness = tightness_mw(forecasts)
         tight = tightness.loc[periods] >= tight_level(history, tightness)
         energy_mw = np.where(tight, np.maximum(energy_mw, 0), energy_mw)
     energy_mw, _ = battery.run(energy_mw, split)
-    return schedule_bids(periods, best_schedule(prices, split, headroom, energy_mw))
+    return schedule_bids(periods, best_schedule(prices, split, headroom, energy_mw, rules=active), rules=active)
 
 
 def average_day_prices(history, periods):

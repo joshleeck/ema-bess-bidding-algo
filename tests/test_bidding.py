@@ -3,7 +3,9 @@ import pytest
 from helpers import periods, prices_table
 
 from src.bidding import average_day_plan, average_day_prices, tightness_mw
-from src.bids import PRODUCTS
+from src.bids import PRODUCTS, validate_bids
+from src.reference_strategies import all_in, threshold_arbitrage
+from src.rules import Rules
 
 # One past day with two periods: $100 at 00:00, then $500 at 00:30, which was short of capacity
 HISTORY = prices_table(energy=[100.0, 500.0]).assign(raw_capacity_margin_mw=[500.0, -50.0])
@@ -93,3 +95,27 @@ def test_forecasts_must_cover_past_shortages():
 def test_no_period_is_tight_without_a_past_shortage():
     no_shortage = HISTORY.assign(raw_capacity_margin_mw=500.0)
     assert planned_mw(plan(no_shortage, [9999.0, 9999.0]))["Energy"].tolist() == [-27.65, 100.0]
+
+
+def test_average_day_plan_rejects_out_of_order_periods():
+    with pytest.raises(ValueError, match="strictly increasing"):
+        average_day_plan(HISTORY, WINDOW[::-1])
+
+
+def test_strategies_follow_rc383_energy_band_toggle():
+    rc383_on = Rules(rc383_energy_bands=True)
+    rc383_off = Rules(rc383_energy_bands=False)
+
+    assert all_in(HISTORY, WINDOW, "Energy", rules=rc383_on)["band"].unique().tolist() == [6]
+    assert all_in(HISTORY, WINDOW, "Energy", rules=rc383_off)["band"].unique().tolist() == [1]
+    assert validate_bids(all_in(HISTORY, WINDOW, "Energy", rules=rc383_on), rules=rc383_on) == []
+    assert validate_bids(all_in(HISTORY, WINDOW, "Energy", rules=rc383_off), rules=rc383_off) == []
+
+    ta_off = threshold_arbitrage(HISTORY, WINDOW, rules=rc383_off)
+    assert sorted(ta_off["band"].unique().tolist()) == [1, 2]
+    assert validate_bids(ta_off, rules=rc383_off) == []
+
+    ours = average_day_plan(HISTORY, WINDOW, rules=rc383_off)
+    discharging = (ours["product"] == "Energy") & (ours["mw"] > 0)
+    assert ours.loc[discharging, "band"].tolist() == [1]
+    assert validate_bids(ours, rules=rc383_off) == []
