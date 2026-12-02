@@ -52,8 +52,10 @@ Items marked *(planned)* don't exist yet.
 │   ├── 01_objective_and_data.ipynb      # what the competition asks for, and the data
 │   ├── 02_backtest_m0.ipynb             # backtest harness check and reference strategies
 │   ├── 03_market_clearing_m1.ipynb      # re-running EMA's market from the offer stacks
-│   ├── 04_average_day_strategy.ipynb    # our first strategy: backtest, and where it does well and badly
-│   └── 05_reclearing_m3.ipynb           # strategies when our bids can move prices
+│   ├── 05_reclearing_m3.ipynb           # strategies when our bids can move prices
+│   └── strategies/                      # one notebook per strategy we try: write-up, results, learnings
+│       ├── README.md                    # how strategies are compared, all their results, ideas to try next
+│       └── 01_average_day.ipynb         # average-day plan, and don't charge when tight (was notebook 04)
 ├── src/
 │   ├── rules.py              # unconfirmed hackathon rules in one place (toggleable)
 │   ├── timing.py             # trading periods (48 a day, SGT), gate closure and 28-day delay
@@ -62,6 +64,7 @@ Items marked *(planned)* don't exist yet.
 │   ├── data_loading.py       # read the EMA files and enforce timing cutoffs
 │   ├── clearing.py           # clear our bids: at fixed prices, or by clearing the market again with them
 │   ├── backtest.py           # backtest: check bids -> clear -> deliver within SOC -> revenue
+│   ├── scorecard.py          # the standard tests every strategy is compared on
 │   ├── planning.py           # best schedule for given prices; turn a schedule into bids
 │   ├── reference_strategies.py  # simple strategies and the perfect-foresight upper bound
 │   ├── bidding.py            # our bidding strategy (average-day plan, with the tight rule)
@@ -111,6 +114,8 @@ The delayed historical offer stack training data is split across two parts. **Th
 ## Strategy Description
 
 > Fill in with your own approach. EMA asks for the methodology, key assumptions, treatment of BESS operating constraints, and the automation boundary.
+
+Until we choose the strategy to submit, each strategy we try is written up in the first cell of its notebook in [`notebooks/strategies/`](notebooks/strategies/README.md), next to its results and learnings.
 
 ### Methodology
 
@@ -168,7 +173,7 @@ All unconfirmed rule toggles live in one place: `Rules` / `DEFAULT` in `src/rule
 - **Our battery's ramp rate (RC383 D.19.1.1A & D.19.1.2A):** not modelled. RC383 limits storage by ramp rates that EMA's template doesn't ask for, so neither our planning nor `clear_market` limits how fast our battery's energy changes. The synthetic plants' 42 % ramp share (`RAMP_SHARE`, notebook 03) was fitted to EMA's prices and doesn't apply to us.
 - **SOC / headroom violation consequence (CFP §10 & §19, Template *Assumptions*, RC383 Table 2 S/N 4):** `settle()` clips undeliverable energy/reserves and counts breach periods without an extra financial penalty; EMA could penalise or disqualify breaches, so our strategies target 0 breaches under all 3 RTE splits.
 - **Exact price-equality clearing & tie-breaking (RC383 §3.1.2c–d vs Annex 1 D.20A):** `clear_price_taker` follows RC383 §3.1.2c–d literally (strict `<` / `>`, no clearing on equality); `clear_market` solves the LP without D.20A pro-rata tie-breaking penalties.
-- **Notebooks:** Notebooks 02, 04 and 05 were written before RC386 headroom was added, so they pass `HEADROOM = False` explicitly at the top. Pass `rules=rules.DEFAULT.replace(...)` (or `headroom=True/False`, `split=...`) to compare configurations.
+- **Notebooks:** Notebooks 02 and 05, and sections 2–6 of strategy 01 (`notebooks/strategies/01_average_day.ipynb`), were written before RC386 headroom was added, so they pass `HEADROOM = False` explicitly. Every strategy's results table (`scorecard()` in `src/scorecard.py`) runs each test with and without it. Pass `rules=rules.DEFAULT.replace(...)` (or `headroom=True/False`, `split=...`) to compare configurations.
 
 ## Disclaimer
 
