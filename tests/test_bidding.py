@@ -102,24 +102,7 @@ def test_average_day_plan_rejects_out_of_order_periods():
         average_day_plan(HISTORY, WINDOW[::-1])
 
 
-def test_average_day_plan_respects_ramp_limits_when_tight_rule_cancels_charging():
-    # 4-period day: two cheap periods ($10), two dear periods ($500). With 0.42 up-ramp (42 MW/period),
-    # the plan charges in period 0 & 1 and ramps up by at most 42 MW each step.
-    history = prices_table(energy=[10.0, 10.0, 500.0, 500.0]).assign(
-        raw_capacity_margin_mw=[500.0, 500.0, 500.0, -50.0]
-    )
-    window = periods(52)[48:]
-    rules = Rules(battery_up_ramp_share=0.42, reserve_headroom=False)
-    forecasts = forecasts_table(history["period_sgt"].tolist() + list(window),
-                                [7000.0, 7000.0, 7000.0, 8000.0, 8000.0, 7000.0, 7000.0, 7000.0])
-    bids = average_day_plan(history, window, forecasts, "all_on_discharge", rules=rules)
-    energy = planned_mw(bids, window)["Energy"].to_numpy()
-    assert energy[0] == 0.0  # tight period 0 charging was cancelled
-    assert energy[1] < 0.0   # calm period 1 still charges
-    assert (energy[1:] - energy[:-1]).max() <= 42.0 + 1e-6  # up-ramp respected throughout
-
-
-def test_reference_strategies_follow_rc383_energy_band_toggle():
+def test_strategies_follow_rc383_energy_band_toggle():
     rc383_on = Rules(rc383_energy_bands=True)
     rc383_off = Rules(rc383_energy_bands=False)
 
@@ -131,3 +114,8 @@ def test_reference_strategies_follow_rc383_energy_band_toggle():
     ta_off = threshold_arbitrage(HISTORY, WINDOW, rules=rc383_off)
     assert sorted(ta_off["band"].unique().tolist()) == [1, 2]
     assert validate_bids(ta_off, rules=rc383_off) == []
+
+    ours = average_day_plan(HISTORY, WINDOW, rules=rc383_off)
+    discharging = (ours["product"] == "Energy") & (ours["mw"] > 0)
+    assert ours.loc[discharging, "band"].tolist() == [1]
+    assert validate_bids(ours, rules=rc383_off) == []

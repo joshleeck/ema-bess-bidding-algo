@@ -13,27 +13,11 @@ from src.bids import PRODUCTS
 from src.planning import best_schedule, schedule_bids
 
 
-def _apply_ramp_limits(energy_mw, up_share, down_share):
-    """Clamp an energy schedule causally to optional up/down ramp limits (starting from 0 MW)."""
-    up_mw = None if up_share is None else up_share * battery.POWER_MW
-    down_mw = None if down_share is None else down_share * battery.POWER_MW
-    prev, clamped = 0.0, []
-    for mw in energy_mw:
-        if up_mw is not None:
-            mw = min(mw, prev + up_mw)
-        if down_mw is not None:
-            mw = max(mw, prev - down_mw)
-        clamped.append(mw)
-        prev = mw
-    return clamped
-
-
 def average_day_plan(history, periods, forecasts=None, split=None, headroom=None, rules=None):
     """Bid the best schedule for typical prices. With `forecasts`, also don't charge in tight periods.
 
     1. Forecast each price as its median in `history` at that time of day (average_day_prices).
-    2. Plan the best schedule for those prices (best_schedule). With `headroom`, SOC can back its reserves;
-       with battery ramp limits in `rules`, energy changes respect them.
+    2. Plan the best schedule for those prices (best_schedule). With `headroom`, SOC can back its reserves.
     3. If `forecasts` (load_forecasts) is given, cancel the charging planned in tight periods. A period
        is tight if its tightness_mw is at or above tight_level. `forecasts` must cover both `periods`
        and the past shortages in `history`, as load_forecasts() does.
@@ -51,9 +35,6 @@ def average_day_plan(history, periods, forecasts=None, split=None, headroom=None
         tightness = tightness_mw(forecasts)
         tight = tightness.loc[periods] >= tight_level(history, tightness)
         energy_mw = np.where(tight, np.maximum(energy_mw, 0), energy_mw)
-        if active.battery_up_ramp_share is not None or active.battery_down_ramp_share is not None:
-            energy_mw = _apply_ramp_limits(energy_mw, active.battery_up_ramp_share,
-                                           active.battery_down_ramp_share)
     energy_mw, _ = battery.run(energy_mw, split)
     return schedule_bids(periods, best_schedule(prices, split, headroom, energy_mw, rules=active), rules=active)
 

@@ -26,10 +26,6 @@ PRODUCTS = {  # template name -> short name used in column names, e.g. "primary_
 }
 RESERVES = {product: key for product, key in PRODUCTS.items() if product != "Energy"}
 MAX_BANDS = {"Energy": 10, "Primary Reserve": 5, "Contingency Reserve": 5, "Regulation": 5}
-# Backwards-compatible aliases to src/rules.py defaults.
-PRICE_LIMITS = rule_config.DEFAULT.price_limits
-RESERVE_DECIMALS = rule_config.DEFAULT.reserve_decimals
-SKIPPED_RULES = rule_config.DEFAULT.skipped_rules()
 TEMPLATE_KEYS = ["Trading Date", "Trading Period", "Product"]
 
 _UNSET = object()
@@ -57,6 +53,9 @@ def validate_bids(bids, price_limits=None, reserve_decimals=_UNSET, skip=None, r
     price_limits = active.price_limits if price_limits is None else price_limits
     reserve_decimals = active.reserve_decimals if reserve_decimals is _UNSET else reserve_decimals
     skip = active.skipped_rules() if skip is None else skip
+    missing = set(PRODUCTS) - set(price_limits)
+    if missing:  # a product without a limit would never be checked
+        raise ValueError(f"no price limit for {sorted(missing)}: use float('inf') for no limit")
 
     bids = bids.reset_index(drop=True)
     known_product = bids["product"].isin(list(PRODUCTS))

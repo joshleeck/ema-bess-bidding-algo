@@ -3,7 +3,6 @@ import pytest
 from helpers import periods, prices_table
 
 from src.backtest import evaluate
-from src.bids import validate_bids
 from src.planning import best_schedule, schedule_bids
 from src.rules import Rules
 
@@ -54,21 +53,21 @@ def test_primary_needs_soc_in_the_first_10_minutes_of_charging():
     assert plan["primary_mw"].tolist() == pytest.approx([0.0, 17.0])
 
 
-def test_best_schedule_respects_optional_battery_ramp_limits():
-    prices = prices_table(energy=[100.0, 500.0, 500.0])
-    # Starting from 0 MW with 0.42 up & down ramp: can charge at most 42 MW in period 0,
-    # then rise by at most 42 MW (to 0 MW) in period 1, then discharge at most 42 MW in period 2.
-    rules = Rules(battery_up_ramp_share=0.42, battery_down_ramp_share=0.42, reserve_headroom=False)
-    plan = best_schedule(prices, "all_on_discharge", rules=rules)
-    energy = plan["energy_mw"].to_numpy()
-    assert energy[0] >= -42.0 - 1e-6
-    assert (energy[1:] - energy[:-1]).max() <= 42.0 + 1e-6
-    assert (energy[1:] - energy[:-1]).min() >= -42.0 - 1e-6
+def test_best_schedule_rounds_energy_to_6_decimals():
+    # So our bids don't depend on the solver's last digits, which could differ on EMA's computer. Here it
+    # buys just enough to sell 100 MW next: selling 50 MWh takes 50 / 0.922 = 54.23 MWh, 9.23 more than the
+    # 45 usable, which takes 9.23 / (0.922 x 0.5 h) = 20.0283528... MW.
+    energy = best_schedule(prices_table(energy=[10.0, 500.0]), "even", headroom=False)["energy_mw"]
+    assert energy.tolist() == [-20.028353, 100.0]
 
 
-def test_schedule_bids_at_six_decimals_never_exceeds_100_mw():
-    # Regression test: rounding LP outputs up to 6 decimals pushed 4-product sums past 100 MW.
-    prices = prices_table(energy=[100.0, 500.0, 150.0], primary=5.0, contingency=12.0, regulation=16.0)
+def test_bids_at_6_decimals_never_exceed_100_mw():
+    # Regression test: rounding every MW from the LP to 6 decimals, reserves included, pushed one of
+    # these periods to 100.000001 MW. validate_bids allows 0.000001 MW for float noise, so check the total.
+    prices = prices_table(energy=[274.0, 323.0, 189.0, 319.0, 518.0, 145.0, 389.0],
+                          primary=[11.0, 13.0, 25.0, 2.0, 11.0, 1.0, 2.0],
+                          contingency=[6.0, 29.0, 28.0, 4.0, 27.0, 6.0, 9.0],
+                          regulation=[15.0, 10.0, 36.0, 27.0, 18.0, 39.0, 13.0])
     rules = Rules(reserve_decimals=6, reserve_headroom=True)
     bids = schedule_bids(prices["period_sgt"], best_schedule(prices, "even", rules=rules), rules=rules)
-    assert validate_bids(bids, rules=rules) == []
+    assert bids["mw"].abs().groupby(bids["period_sgt"]).sum().max() <= 100.0 + 1e-9

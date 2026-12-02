@@ -100,10 +100,11 @@ def load_stacks(paths=(TRAINING_STACKS_PART_1, TRAINING_STACKS_PART_2)):
 def available_stacks(stacks, trading_time, rules=None):
     """Return only the rows of `stacks` available when bidding for `trading_time` (28-day delay rule).
 
-    Under `rules.stack_delay_mode == "trading_date"` (default, matching EMA's email and template):
-    bids for trading date D may use stacks for trading dates up to D - 28 calendar days.
-    Under `"publication_time"` (conservative reading of EMA's CSV column, which sits 28d 8h after
-    `period_sgt`): only stacks published by gate closure (`trading_time - 65 min`) are kept.
+    `rules.stack_delay_mode` picks the reading (see src/rules.py):
+    - "publication_time" (default): only stacks published by gate closure (`trading_time` - 65 min), by EMA's
+      assumed_publication_time_sgt column (`period_sgt` + 28 days 8 h). This also meets the template's rule.
+    - "trading_date": bids for trading date D may use stacks for trading dates up to D - 28 calendar days,
+      as in EMA's email example. Some of these are published after gate closure.
     """
     active = rules or rule_config.DEFAULT
     target = timing.to_sgt([trading_time])[0]

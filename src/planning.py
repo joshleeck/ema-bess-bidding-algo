@@ -35,23 +35,15 @@ def always_charge_price(rules=None):
     return min(DEFAULT_CHARGE_PRICE, active.price_limits["Energy"])
 
 
-ALWAYS_CHARGE = always_charge_price()
-
-
-def best_schedule(prices, split=None, headroom=None, energy_mw=None, rules=None,
-                  up_ramp_share=_UNSET, down_ramp_share=_UNSET):
+def best_schedule(prices, split=None, headroom=None, energy_mw=None, rules=None):
     """The schedule that would earn the most if `prices` turned out to be the actual prices.
 
     It solves one linear program over all the periods. With `headroom`, SOC can back all the reserves
-    (battery.reserve_limits). With `up_ramp_share` / `down_ramp_share`, energy changes from one period
-    to the next (starting from 0 MW before period 0) stay within those shares of rated power.
-    If `energy_mw` is given, the energy is fixed and only the reserves are chosen.
+    (battery.reserve_limits). If `energy_mw` is given, the energy is fixed and only the reserves are chosen.
     """
     active = rules or rule_config.DEFAULT
     split = active.evaluation_split if split is None else split
     headroom = active.reserve_headroom if headroom is None else headroom
-    up_ramp_share = active.battery_up_ramp_share if up_ramp_share is _UNSET else up_ramp_share
-    down_ramp_share = active.battery_down_ramp_share if down_ramp_share is _UNSET else down_ramp_share
 
     n = len(prices)
     if n == 0:
@@ -66,8 +58,7 @@ def best_schedule(prices, split=None, headroom=None, energy_mw=None, rules=None,
     # Revenue = 0.5 h x (energy price x (discharge - charge) + each reserve's price x its MW).
     revenue = hours * np.concatenate([-energy_price, energy_price, *reserve_prices, np.zeros(n)])
     eye, zeros = sparse.identity(n), sparse.csr_matrix((n, n))
-    previous = sparse.eye(n, k=-1)  # picks value[t-1]; before period 0, SOC is soc_start and energy is 0
-    step_diff = eye - previous
+    previous = sparse.eye(n, k=-1)  # picks SOC[t-1]; before the first period, SOC is soc_start
     soc_start = np.zeros(n)
     soc_start[0] = battery.SOC_START_MWH
     # charge + discharge + reserves <= 100 MW, every period
@@ -79,17 +70,9 @@ def best_schedule(prices, split=None, headroom=None, energy_mw=None, rules=None,
             constraints.append(sparse.hstack([zeros, zeros, *[mwh * eye for mwh in mwh_per_mw],
                                               -start * previous - end * eye]))
             limits.append(start * soc_start + constant)
-    if energy_mw is None and up_ramp_share is not None:
-        # (discharge[t] - charge[t]) - (discharge[t-1] - charge[t-1]) <= up_ramp_share x 100 MW
-        constraints.append(sparse.hstack([-step_diff, step_diff, zeros, zeros, zeros, zeros]))
-        limits.append(np.full(n, up_ramp_share * battery.POWER_MW))
-    if energy_mw is None and down_ramp_share is not None:
-        # (discharge[t-1] - charge[t-1]) - (discharge[t] - charge[t]) <= down_ramp_share x 100 MW
-        constraints.append(sparse.hstack([step_diff, -step_diff, zeros, zeros, zeros, zeros]))
-        limits.append(np.full(n, down_ramp_share * battery.POWER_MW))
     # SOC[t] - SOC[t-1] = 0.5 h x (charge_eff x charge - discharge / discharge_eff)
     soc_balance = sparse.hstack([-hours * charge_eff * eye, hours / discharge_eff * eye,
-                                 zeros, zeros, zeros, step_diff])
+                                 zeros, zeros, zeros, eye - previous])
     bounds = [(0, battery.POWER_MW)] * (5 * n) + [(battery.SOC_MIN_MWH, battery.SOC_MAX_MWH)] * n
     if energy_mw is not None:  # each charge and discharge can only be what's given
         given = np.concatenate([-np.minimum(energy_mw, 0), np.maximum(energy_mw, 0)])
@@ -100,9 +83,12 @@ def best_schedule(prices, split=None, headroom=None, energy_mw=None, rules=None,
                  A_eq=soc_balance, b_eq=soc_start, bounds=bounds, method="highs")
     if not lp.success:
         raise RuntimeError(lp.message)
-    # Drop tiny solver noise without rounding values up (rounding up can push product sums past 100 MW).
+    # Energy is rounded to 6 decimals, so our bids don't depend on the solver's last digits (EMA must be
+    # able to reproduce them exactly). Reserves are only cleared of solver noise: schedule_bids rounds them
+    # down to `reserve_decimals`, which keeps the total within 100 MW.
     x = np.where(np.abs(lp.x) < 1e-9, 0.0, lp.x)
     charge, discharge, *reserves, _ = np.split(x, 6)
+    charge, discharge = charge.round(6), discharge.round(6)
     # When energy prices are far enough below $0, the LP can charge and discharge at once, to waste energy
     # (without `headroom`, about -12 x the best reserve price). The market doesn't allow that (RC383 3.1.2b),
     # and the net MW wouldn't match the planned SOC. Every price seen is positive, so just stop.

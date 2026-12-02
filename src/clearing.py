@@ -14,8 +14,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import linprog
 
-from src import battery, timing
-from src import rules as rule_config
+from src import timing
 from src.bids import PRODUCTS
 
 # $ per MW of a reserve requirement left unmet. These are the reserve price caps (notebook 01, section 3).
@@ -31,7 +30,6 @@ RAMP_SHARE = 0.42
 WARM_UP_PERIODS = 2
 
 BATTERY = "BESS"  # our battery's facility_id, next to the competitors' plants
-_UNSET = object()
 
 
 def clear_price_taker(bids, prices):
@@ -70,8 +68,7 @@ def add_cleared_mw(table, cleared_bands):
     return table
 
 
-def clear_market(bids, system, stacks, ramp_share=RAMP_SHARE, history=None,
-                 battery_up_ramp_share=_UNSET, battery_down_ramp_share=_UNSET, rules=None):
+def clear_market(bids, system, stacks, ramp_share=RAMP_SHARE, history=None):
     """Clear each period in `system` again, from its offers in `stacks` (load_stacks) and our `bids`.
 
     `system` has one row per period, for consecutive periods in time order: period_sgt, net_demand_mw
@@ -79,8 +76,6 @@ def clear_market(bids, system, stacks, ramp_share=RAMP_SHARE, history=None,
     are ignored. It needs at least one period, and every period must have offers in `stacks`.
     Periods are cleared in order, because a plant's energy can rise by at most `ramp_share` x its
     available MW from one period to the next. ramp_share=None turns the limit off.
-    Our battery's optional ramp limits default to `rules.battery_up_ramp_share` and
-    `rules.battery_down_ramp_share` (both None by default; see src/rules.py).
     The first period's limit depends on the periods before it. They come from `history`, which has rows
     like those in `system` and can be all of load_prices(): the last WARM_UP_PERIODS periods before
     `system` are cleared first, then left out of the result. With none, the first period has no limit.
@@ -102,10 +97,7 @@ def clear_market(bids, system, stacks, ramp_share=RAMP_SHARE, history=None,
         requirements = {reserve: period[f"{PRODUCTS[reserve]}_requirement_mw"]
                         for reserve in SHORTFALL_PENALTIES}
         outcome, accepted = clear_period(period_offers, period["net_demand_mw"], requirements,
-                                         last_energy, ramp_share,
-                                         battery_up_ramp_share=battery_up_ramp_share,
-                                         battery_down_ramp_share=battery_down_ramp_share,
-                                         rules=rules)
+                                         last_energy, ramp_share)
         energy_bands = period_offers["product"] == "Energy"
         last_energy = accepted[energy_bands].groupby(period_offers.loc[energy_bands, "facility_id"]).sum()
         rows.append({"period_sgt": period["period_sgt"], **outcome})
@@ -115,29 +107,25 @@ def clear_market(bids, system, stacks, ramp_share=RAMP_SHARE, history=None,
     return add_cleared_mw(cleared, pd.concat(our_bands))
 
 
-def clear_period(offers, net_demand_mw, requirements, last_energy=None, ramp_share=RAMP_SHARE,
-                 battery_up_ramp_share=_UNSET, battery_down_ramp_share=_UNSET, rules=None):
+def clear_period(offers, net_demand_mw, requirements, last_energy=None, ramp_share=RAMP_SHARE):
     """Clear one trading period: find the cheapest way to meet demand and the reserve requirements.
 
     `offers` holds the period's price bands (facility_id, product, price, mw, available_mw), and
     `requirements` the MW needed of each reserve product. `last_energy` (facility_id -> MW) is each
-    facility's energy in the period before; it turns on the ramp limits (a missing facility was at 0 MW).
-    Our battery (BATTERY) isn't one of the synthetic plants: its bids already fit within 100 MW
-    (validate_bids), and its ramp limits are controlled separately by `battery_up_ramp_share` and
-    `battery_down_ramp_share` (defaulting to src/rules.py). When enabled, RC383 D.19.1.1A/D.19.1.2A
-    violation slacks keep the LP feasible even if bids cannot meet the ramp (e.g. stopping a deep charge).
-    The linear program (notebook 01, section 1, plus the ramp limits):
+    plant's energy in the period before; it turns on the ramp limit (a plant missing from it was at
+    0 MW).
+    Our battery (BATTERY) isn't one of the plants, so it has no capacity or ramp limit. Its bids
+    already fit within 100 MW (validate_bids), and RC383 gives storage its own ramp rule (D.19.1.1A),
+    with ramp rates that EMA's template doesn't ask for.
+    The linear program (notebook 01, section 1, plus the ramp limit):
 
         minimise    price x MW accepted, summed over all bands,
                     + penalty x MW left unmet, summed over the three reserves
-                    + violation penalty x battery ramp excess (only when a battery ramp limit is on)
         subject to  energy accepted = net demand
                     reserve accepted + unmet >= requirement, for each reserve
-                    energy + reserves accepted <= available MW, for each synthetic plant
-                    energy accepted <= last_energy + ramp_share x available MW, for each synthetic plant
-                    energy_BESS - excess_up   <= last_energy_BESS + up_share x 100 MW   (if enabled)
-                    energy_BESS + excess_down >= last_energy_BESS - down_share x 100 MW (if enabled)
-                    0 <= MW accepted <= the band's MW, and unmet / excess >= 0
+                    energy + reserves accepted <= available MW, for each plant
+                    energy accepted <= last_energy + ramp_share x available MW, for each plant
+                    0 <= MW accepted <= the band's MW, and unmet >= 0
                     (a charging band's MW is negative, so: the band's MW <= MW accepted <= 0)
 
     Each price is the shadow price of a rule in the first two lines: how much the total cost would
@@ -145,65 +133,39 @@ def clear_period(offers, net_demand_mw, requirements, last_energy=None, ramp_sha
     Returns the prices and unmet MW (named as in load_prices()), and the MW accepted from each band
     (a Series indexed like `offers`).
     """
-    active = rules or rule_config.DEFAULT
-    if battery_up_ramp_share is _UNSET:
-        battery_up_ramp_share = active.battery_up_ramp_share
-    if battery_down_ramp_share is _UNSET:
-        battery_down_ramp_share = active.battery_down_ramp_share
-
     reserves = list(SHORTFALL_PENALTIES)
     product = offers["product"].to_numpy()
     plant = offers["facility_id"].to_numpy()
     available = offers.groupby("facility_id")["available_mw"].first().drop(BATTERY, errors="ignore")
     plants = available.index  # every facility except our battery
 
-    # Optional BESS ramp rows: (sign on energy_BESS, RHS limit) with a slack variable each (RC383 D.19.1.1A/2A)
-    bess_ramp = []
-    if last_energy is not None:
-        bess_last = float(last_energy.get(BATTERY, 0.0))
-        if battery_up_ramp_share is not None:
-            bess_ramp.append((1.0, bess_last + battery_up_ramp_share * battery.POWER_MW))
-        if battery_down_ramp_share is not None:
-            bess_ramp.append((-1.0, -(bess_last - battery_down_ramp_share * battery.POWER_MW)))
-
-    n_res, n_ramp = len(reserves), len(bess_ramp)
-    n_slacks = n_res + n_ramp
-    prices = offers["price"].to_numpy()
-    ramp_penalty = max(10_000.0, float(np.max(np.abs(prices), initial=0.0)) * 2 + 1000.0)
-
-    # Variables: MW accepted from each band, then unmet MW per reserve, then optional battery ramp slacks.
-    cost = np.concatenate([offers["price"], list(SHORTFALL_PENALTIES.values()), [ramp_penalty] * n_ramp])
-    energy = np.append(product == "Energy", np.zeros(n_slacks))
+    # Variables: MW accepted from each band, then MW left unmet for each reserve. Each rule is a row
+    # of coefficients on them: 1 where a variable counts towards the rule, 0 elsewhere.
+    cost = np.concatenate([offers["price"], list(SHORTFALL_PENALTIES.values())])
+    energy = np.append(product == "Energy", np.zeros(len(reserves)))
     # One row per reserve. linprog takes only "<=" rules, so "accepted + unmet >= requirement" is
     # written as "-(accepted + unmet) <= -requirement", and its shadow price comes out negated.
-    rules_ub = [-np.hstack([[product == r for r in reserves], np.eye(n_res), np.zeros((n_res, n_ramp))])]
+    rules = [-np.hstack([[product == reserve for reserve in reserves], np.eye(len(reserves))])]
     limits = [[-requirements[reserve] for reserve in reserves]]
     if len(plants) > 0:
-        no_slacks = np.zeros((len(plants), n_slacks))
+        no_unmet = np.zeros((len(plants), len(reserves)))  # plant rows don't involve the unmet MW
         # One row per plant: all its bands, energy and reserves together, against its available MW.
-        rules_ub.append(np.hstack([[plant == p for p in plants], no_slacks]))
+        rules.append(np.hstack([[plant == p for p in plants], no_unmet]))
         limits.append(available)
         if last_energy is not None and ramp_share is not None:
             # One row per plant: its energy bands only, against its ramp limit.
-            rules_ub.append(np.hstack([[(plant == p) & (product == "Energy") for p in plants], no_slacks]))
+            rules.append(np.hstack([[(plant == p) & (product == "Energy") for p in plants], no_unmet]))
             limits.append(last_energy.reindex(plants, fill_value=0.0) + ramp_share * available)
-    if bess_ramp:
-        bess_energy = (plant == BATTERY) & (product == "Energy")
-        for k, (sign, limit) in enumerate(bess_ramp):
-            slack = np.zeros(n_slacks)
-            slack[n_res + k] = -1.0  # -excess <= limit  <=>  sign * energy_BESS - excess <= limit
-            rules_ub.append(np.concatenate([sign * bess_energy, slack])[None, :])
-            limits.append([limit])
 
     lp = linprog(cost,
                  A_eq=[energy], b_eq=[net_demand_mw],
-                 A_ub=np.vstack(rules_ub), b_ub=np.concatenate(limits),
-                 bounds=[(min(mw, 0), max(mw, 0)) for mw in offers["mw"]] + [(0, None)] * n_slacks,
+                 A_ub=np.vstack(rules), b_ub=np.concatenate(limits),
+                 bounds=[(min(mw, 0), max(mw, 0)) for mw in offers["mw"]] + [(0, None)] * len(reserves),
                  method="highs")
     if not lp.success:
         raise RuntimeError(lp.message)
 
-    unmet = lp.x[len(offers):len(offers) + n_res].round(6)  # rounding drops solver noise
+    unmet = lp.x[len(offers):].round(6)  # rounding drops solver noise
     outcome = {"energy_price": lp.eqlin.marginals[0]}
     for i, reserve in enumerate(reserves):
         outcome[f"{PRODUCTS[reserve]}_price"] = -lp.ineqlin.marginals[i]  # the reserve rows come first

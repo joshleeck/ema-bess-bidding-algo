@@ -17,14 +17,14 @@ def test_round_trip_returns_85_percent(split):
 
 def test_discharge_stops_at_soc_minimum():
     # from 10 MWh only 5 MWh is usable, which delivers 5 x 0.922 / 0.5 h = 9.22 MW for one period
-    delivered, soc = battery.step(10.0, 100.0)
+    delivered, soc = battery.step(10.0, 100.0, "even")
     assert delivered == pytest.approx(5.0 * EVEN / 0.5)
     assert soc == pytest.approx(battery.SOC_MIN_MWH)
 
 
 def test_charge_stops_at_soc_maximum():
     # from 94 MWh only 1 MWh fits, which takes 1 / (0.922 x 0.5 h) = 2.17 MW for one period
-    delivered, soc = battery.step(94.0, -100.0)
+    delivered, soc = battery.step(94.0, -100.0, "even")
     assert delivered == pytest.approx(-1.0 / (EVEN * 0.5))
     assert soc == pytest.approx(battery.SOC_MAX_MWH)
 
@@ -38,8 +38,8 @@ def test_run_carries_soc_from_one_period_to_the_next():
 
 
 def test_full_battery_cannot_charge_and_empty_battery_cannot_discharge():
-    assert battery.step(battery.SOC_MAX_MWH, -10.0) == (0.0, battery.SOC_MAX_MWH)
-    assert battery.step(battery.SOC_MIN_MWH, 10.0) == (0.0, battery.SOC_MIN_MWH)
+    assert battery.step(battery.SOC_MAX_MWH, -10.0, "even") == (0.0, battery.SOC_MAX_MWH)
+    assert battery.step(battery.SOC_MIN_MWH, 10.0, "even") == (0.0, battery.SOC_MIN_MWH)
 
 
 def spare_mwh(limit, start_soc, energy_mw, primary, contingency, regulation):
@@ -81,4 +81,4 @@ def test_backed_share_depends_on_soc():
 
 
 def test_backed_share_handles_empty_input():
-    assert battery.backed_share(np.zeros((3, 0)), []).tolist() == []
+    assert battery.backed_share(np.zeros((3, 0)), [], "even").tolist() == []

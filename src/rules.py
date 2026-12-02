@@ -6,14 +6,17 @@ live in src/battery.py. Everything here is unconfirmed by EMA's hackathon docume
 
 To test an alternative rule set without changing global defaults, pass a Rules instance:
 
-    custom = rules.DEFAULT.replace(reserve_headroom=False, battery_up_ramp_share=0.42)
+    custom = rules.DEFAULT.replace(reserve_headroom=False, reserve_decimals=6)
 
 To change the project-wide default in one place, edit the defaults on `Rules` below (or replace
 `rules.DEFAULT`).
 """
 
-from dataclasses import dataclass, field, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from types import MappingProxyType
+
+from src import battery
 
 # Singapore Market Rules Appendix 6J (1 Jan 2026), J.1.7 & J.2: VoLL = $5,000, CDC = -$5,000.
 # Energy can range from -limit to +limit; reserve products have a $0 floor (Chapter 6, 5.3.4 & 5.4.5).
@@ -24,7 +27,6 @@ APPENDIX_6J_PRICE_LIMITS = MappingProxyType({
     "Regulation": 300.00,
 })
 
-VALID_SPLITS = ("even", "all_on_charge", "all_on_discharge")
 VALID_STACK_DELAY_MODES = ("trading_date", "publication_time")
 
 
@@ -35,18 +37,15 @@ class Rules:
     # RC386 (Appendix 6D, D.19A.1-4): reserves and regulation require SOC headroom behind them.
     reserve_headroom: bool = True
 
-    # How the 15 % round-trip loss splits between charging and discharging.
-    # Planning for "all_on_discharge" stays within SOC limits under all three splits (notebook 02).
-    planning_split: str = "all_on_discharge"
+    # How the 15 % round-trip loss splits between charging and discharging (a key of
+    # battery.EFFICIENCY_SPLITS). We plan with battery.SAFE_SPLIT, which stays within SOC limits whichever
+    # split EMA uses (notebook 02).
+    planning_split: str = battery.SAFE_SPLIT
     evaluation_split: str = "even"
 
-    # Optional BESS energy ramp limits, as a share of rated power (100 MW) per 30-min period.
-    # None = no ramp limit (default). Set e.g. 0.42 to match the synthetic plants' up-ramp share.
-    battery_up_ramp_share: float | None = None
-    battery_down_ramp_share: float | None = None
-
     # Maximum offer price ($/MWh) for each product (Appendix 6J). Use float("inf") for no cap.
-    price_limits: dict[str, float] = field(default_factory=lambda: dict(APPENDIX_6J_PRICE_LIMITS))
+    # The default table is read-only, so changing one Rules' limits can't change another's: pass a new table.
+    price_limits: Mapping[str, float] = APPENDIX_6J_PRICE_LIMITS
 
     # Decimal places allowed for reserve MW (Chapter 6, 5.3.5 & 5.4.6). None turns the check off.
     reserve_decimals: int | None = 1
@@ -66,21 +65,19 @@ class Rules:
     # Chapter 6, 5.3.4 & 5.4.5: reserve and regulation offer prices cannot be negative.
     non_negative_reserve_prices: bool = True
 
-    # Offer stack 28-day delay rule: "trading_date" (Email Part 1 & Template: date <= D - 28 days)
-    # or "publication_time" (EMA's CSV column: period_sgt + 28d 8h <= gate closure).
-    stack_delay_mode: str = "trading_date"
+    # Offer stack 28-day delay (data_loading.available_stacks). "publication_time": only stacks published by
+    # gate closure, by EMA's CSV column (period start + 28 days 8 h), which also meets the template's rule.
+    # "trading_date": every stack up to trading date D - 28, as in EMA's email example (2 Nov for 30 Nov),
+    # though some of them come out after gate closure.
+    stack_delay_mode: str = "publication_time"
 
     def __post_init__(self):
-        if self.planning_split not in VALID_SPLITS:
+        if self.planning_split not in battery.EFFICIENCY_SPLITS:
             raise ValueError(f"unknown planning_split: {self.planning_split!r}")
-        if self.evaluation_split not in VALID_SPLITS:
+        if self.evaluation_split not in battery.EFFICIENCY_SPLITS:
             raise ValueError(f"unknown evaluation_split: {self.evaluation_split!r}")
         if self.stack_delay_mode not in VALID_STACK_DELAY_MODES:
             raise ValueError(f"unknown stack_delay_mode: {self.stack_delay_mode!r}")
-        for name in ("battery_up_ramp_share", "battery_down_ramp_share"):
-            value = getattr(self, name)
-            if value is not None and value < 0:
-                raise ValueError(f"{name} must be non-negative, got {value}")
         if self.reserve_decimals is not None and self.reserve_decimals < 0:
             raise ValueError(f"reserve_decimals must be non-negative or None, got {self.reserve_decimals}")
 

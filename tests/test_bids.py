@@ -4,7 +4,7 @@ import pytest
 from src import timing
 from src.bids import from_template, to_template, validate_bids
 from src.data_loading import TEMPLATE
-from src.rules import Rules
+from src.rules import APPENDIX_6J_PRICE_LIMITS, Rules
 
 T = pd.Timestamp("2026-11-01 00:00", tz=timing.TZ)
 BLANK, INFINITE = float("nan"), float("inf")
@@ -90,14 +90,18 @@ def test_reserve_decimals_can_be_changed():
 
 def test_price_limits_can_be_changed_or_turned_off():
     bids = valid_bids().assign(price=[-300.0, 300.0, 50.0])  # charge, discharge, regulation
-    limits = {"Energy": 300.0, "Regulation": 50.0}
+    limits = {**APPENDIX_6J_PRICE_LIMITS, "Energy": 300.0, "Regulation": 50.0}
     assert validate_bids(bids, limits) == []
     assert validate_bids(bids, {**limits, "Energy": 299.99})[0].startswith("price beyond the limit: 2 rows")
     assert validate_bids(bids, {**limits, "Regulation": 49.99})[0].startswith("price beyond the limit: 1 rows")
 
-    no_limits = {"Energy": INFINITE, "Regulation": INFINITE}
+    no_limits = dict.fromkeys(APPENDIX_6J_PRICE_LIMITS, INFINITE)
     assert validate_bids(changed(1, price=99999.0), no_limits) == []
     assert validate_bids(changed(1, price=INFINITE), no_limits)[0].startswith("infinite price or MW")
+
+    # a product left out of the table would never be checked
+    with pytest.raises(ValueError, match="no price limit for"):
+        validate_bids(bids, {"Energy": 300.0, "Regulation": 50.0})
 
 
 def test_template_layout_round_trip():
