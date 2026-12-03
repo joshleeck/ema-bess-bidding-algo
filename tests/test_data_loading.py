@@ -25,6 +25,13 @@ def test_load_forecasts_keeps_the_latest_one_issued_by_gate_closure(tmp_path):
     assert "synthetic_actual_load_mw" not in forecasts
 
 
+def test_load_forecasts_without_a_cutoff_keeps_the_latest_one(tmp_path):
+    # For scoring only (src/projection.py): the 11:30 forecast, issued after gate closure
+    load_mw = {"09:00": 7000.0, "10:55": 7100.0, "11:30": 7300.0}
+    path = write_forecasts(tmp_path / "forecasts.csv", "2026-11-01", load_mw)
+    assert load_forecasts([path], cutoff=pd.Timedelta(0))["forecast_load_mw"].tolist() == [7300.0]
+
+
 def test_load_forecasts_combines_files_in_time_order(tmp_path):
     november = write_forecasts(tmp_path / "november.csv", "2026-11-01", {"10:00": 7100.0})
     october = write_forecasts(tmp_path / "october.csv", "2026-10-31", {"10:00": 7000.0})
