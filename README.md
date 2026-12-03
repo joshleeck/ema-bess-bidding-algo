@@ -53,6 +53,7 @@ Items marked *(planned)* don't exist yet.
 │   ├── 02_backtest_m0.ipynb             # backtest harness check and reference strategies
 │   ├── 03_market_clearing_m1.ipynb      # re-running EMA's market from the offer stacks
 │   ├── 05_reclearing_m3.ipynb           # strategies when our bids can move prices
+│   ├── 06_projecting_november.ipynb     # projecting November's market, to backtest on it
 │   └── strategies/                      # one notebook per strategy we try: write-up, results, learnings
 │       ├── README.md                    # how strategies are compared, all their results, ideas to try next
 │       └── 01_average_day.ipynb         # average-day plan, and don't charge when tight (was notebook 04)
@@ -65,6 +66,7 @@ Items marked *(planned)* don't exist yet.
 │   ├── clearing.py           # clear our bids: at fixed prices, or by clearing the market again with them
 │   ├── backtest.py           # backtest: check bids -> clear -> deliver within SOC -> revenue
 │   ├── scorecard.py          # the standard tests every strategy is compared on
+│   ├── projection.py         # November's market for scoring: offers, outages, net demand, requirements
 │   ├── planning.py           # best schedule for given prices; turn a schedule into bids
 │   ├── reference_strategies.py  # simple strategies and the perfect-foresight upper bound
 │   ├── bidding.py            # our bidding strategy (average-day plan, with the tight rule)
@@ -133,6 +135,8 @@ The algorithm uses only information that would have been available at the time o
 **Forecasts:** `load_forecasts()` in `src/data_loading.py` keeps only the latest forecast issued by gate closure for each period (tested in `tests/test_data_loading.py`). It never reads the training file's actual load and solar. It loads the Jul–Oct and November forecasts together, because November's tight level comes from how tight past shortages were forecast to be. `tests/test_bidding.py` also checks that a later forecast never changes an earlier bid, for any product.
 
 **Offer stacks:** `available_stacks()` in `src/data_loading.py` enforces the 28-day delay rule (tested in `tests/test_data_loading.py`). By default it keeps only stacks published by gate closure; `stack_delay_mode` in `src/rules.py` can switch it to the trading-date rule (see "Rules EMA Hasn't Confirmed"). Our current strategy (`average_day_plan`) does not read offer stacks yet.
+
+**Scoring November:** `src/projection.py` projects November's market, so that bids can be scored there by clearing the market again with them (notebook 06). It uses each period's latest forecast, issued 30 minutes before it (`load_forecasts(cutoff=pd.Timedelta(0))`), in place of the actual outcome. That's after gate closure, so it is for scoring only: the bidding code never uses it.
 
 **External data:** The Call for Participation (§6) mentions external data, but EMA's Phase 1 dataset email (Part 1) requires participants to use *only* EMA-provided data. We follow the stricter email rule.
 

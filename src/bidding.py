@@ -10,6 +10,7 @@ import numpy as np
 from src import battery, timing
 from src import rules as rule_config
 from src.bids import PRODUCTS
+from src.data_loading import forecast_net_demand
 from src.planning import best_schedule, schedule_bids
 
 
@@ -59,9 +60,7 @@ def is_shortage(history):
 def tightness_mw(forecasts):
     """How tight the market is forecast to be in each period: net demand plus the capacity known to be
     out (MW). `forecasts` comes from load_forecasts(); returns a Series indexed by period_sgt."""
-    forecasts = forecasts.set_index("period_sgt")
-    net_demand = forecasts["forecast_load_mw"] - forecasts["forecast_solar_mw"]
-    return net_demand + forecasts["known_outage_mw_at_issue"]
+    return forecast_net_demand(forecasts) + forecasts.set_index("period_sgt")["known_outage_mw_at_issue"]
 
 
 def tight_level(history, tightness):

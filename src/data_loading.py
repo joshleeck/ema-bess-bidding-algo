@@ -55,7 +55,7 @@ def load_prices():
     return prices.sort_values("period_sgt").reset_index(drop=True)
 
 
-def load_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS)):
+def load_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS), cutoff=timing.GATE_CLOSURE):
     """The forecast we may use for each period: the latest one issued by gate closure.
 
     Reads and combines the files in `paths`. The default is all the forecasts, Jul-Nov 2026. November's
@@ -63,13 +63,26 @@ def load_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS)):
     Returns one row per period, in time order: period_sgt, issue_time_sgt, forecast_load_mw,
     forecast_solar_mw and known_outage_mw_at_issue (capacity known to be out when it was issued).
     The training file's actual load and solar are never read, because we don't know them when bidding.
+
+    `cutoff` is how long before its period a forecast must be issued; the default is gate closure, for bids.
+    cutoff=pd.Timedelta(0) gives each period's latest forecast, issued 30 minutes before it. That is only for
+    scoring: the market projection (src/projection.py) uses it in place of the actual outcome.
     """
     times = ["period_sgt", "issue_time_sgt"]
     values = ["forecast_load_mw", "forecast_solar_mw", "known_outage_mw_at_issue"]
     forecasts = read_csvs(paths, times, usecols=times + values)
-    in_time = forecasts["issue_time_sgt"] <= forecasts["period_sgt"] - timing.GATE_CLOSURE
+    in_time = forecasts["issue_time_sgt"] <= forecasts["period_sgt"] - cutoff
     latest = forecasts[in_time].sort_values(times).drop_duplicates("period_sgt", keep="last")
     return latest[times + values].reset_index(drop=True)
+
+
+def forecast_net_demand(forecasts):
+    """Forecast net demand, load - solar (MW), in each period of `forecasts` (load_forecasts()).
+
+    Returns a Series indexed by period_sgt.
+    """
+    forecasts = forecasts.set_index("period_sgt")
+    return forecasts["forecast_load_mw"] - forecasts["forecast_solar_mw"]
 
 
 def load_stacks(paths=(TRAINING_STACKS_PART_1, TRAINING_STACKS_PART_2)):
