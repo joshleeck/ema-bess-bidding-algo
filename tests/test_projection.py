@@ -1,10 +1,10 @@
 import numpy as np
 import pandas as pd
 import pytest
-from helpers import periods
+from helpers import periods, prices_table
 
-from src.projection import (MARKUPS, markup, outage_mw, plant_offers, plants_available, project_stacks,
-                            project_system)
+from src.projection import (MARKUPS, markup, outage_mw, plant_offers, plants_available, project_market,
+                            project_stacks, project_system)
 
 
 def forecasts_table(times, net_demand_mw, out_mw=0.0):
@@ -121,3 +121,31 @@ def test_project_stacks_needs_forecasts_after_the_stacks():
     stacks = stacks_table(times, {"A": 100.0}, [0.60, 0.60])
     with pytest.raises(ValueError, match="no forecasts after"):
         project_stacks(stacks, forecasts_table(times, [60.0, 60.0]))
+
+
+def test_project_market_adds_the_projected_periods_with_their_prices_without_us():
+    # Two 2,000 MW plants, A at $50 and B at $80 (own prices). EMA's data covers 2 periods, and the forecasts 4.
+    times = periods(4)
+    stacks = pd.concat([stacks_table(times[:2], {"A": 2000.0}, [0.225, 0.225], own_price=50.0),
+                        stacks_table(times[:2], {"B": 2000.0}, [0.225, 0.225], own_price=80.0)],
+                       ignore_index=True)
+    forecasts = forecasts_table(times, [900.0] * 4)
+    # Net demand was 0 MW in EMA's periods, so no plant was running when the projection starts
+    prices = prices_table(energy=[0.0, 0.0]).assign(net_demand_mw=0.0, primary_requirement_mw=110.0,
+                                                    contingency_requirement_mw=550.0,
+                                                    regulation_requirement_mw=105.0)
+    market, offers = project_market(prices, stacks, forecasts)
+
+    assert market["period_sgt"].tolist() == list(times)
+    assert market["period"].tolist() == [1, 2, 3, 4]
+    projected_offers = project_stacks(stacks, forecasts)
+    pd.testing.assert_frame_equal(offers, pd.concat([stacks, projected_offers], ignore_index=True))
+    projected = market.iloc[2:]
+    assert projected["net_demand_mw"].tolist() == [900.0, 900.0]  # forecast load - solar
+    assert projected["contingency_requirement_mw"].tolist() == [550.0, 550.0]  # the event from 31 Oct 00:00
+    # Each band offers 500 MW. From 0 MW, each plant can rise to 42 % of its MW (840 MW), so B's band 1 ($80 plus
+    # noise) sets the first price. Then A runs 900 MW: all of its band 1 (own price plus noise), and part of its
+    # band 2, $12 dearer, which sets the price.
+    energy = offers[offers["product"] == "Energy"].set_index(["period_sgt", "facility_id", "band"])["price"]
+    assert projected["energy_price"].tolist() == pytest.approx([energy[(times[2], "B", 1)],
+                                                                energy[(times[3], "A", 2)]])

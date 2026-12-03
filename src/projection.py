@@ -1,5 +1,5 @@
 """Project the market for periods that have no offer stacks or outcomes (November), so that bids can be scored
-there by clearing the market again with them (clear_market).
+there: at the projected market's prices, or by clearing the market again with them (clear_market).
 
 EMA keeps November's outcomes to score us, and its offer stacks end on 2 Nov. Clearing a period needs four
 inputs. EMA's synthetic data follows simple rules for each of them (notebook 06):
@@ -10,6 +10,7 @@ inputs. EMA's synthetic data follows simple rules for each of them (notebook 06)
    (outage_mw). Which plants are out is guessed.
 3. Net demand (project_system): each period's latest forecast, issued 30 minutes before it.
 4. The reserve requirements (project_system): fixed, except that contingency rises every 19 days.
+project_market() puts them together, and clears the projected market without our bids for its prices.
 
 This is for scoring only: it uses forecasts issued after gate closure in place of the actual outcome, so bids
 must never use it.
@@ -21,7 +22,8 @@ import numpy as np
 import pandas as pd
 
 from src import timing
-from src.bids import PRODUCTS
+from src.bids import PRODUCTS, no_bids
+from src.clearing import clear_market
 from src.data_loading import forecast_net_demand
 
 # 1. Offers. Every plant adds the same markup to its own price in each band: a flat markup, plus a slope
@@ -53,6 +55,24 @@ EVENT_CONTINGENCY = 550.0
 FIRST_EVENT = pd.Timestamp("2026-07-09", tz=timing.TZ)
 EVENT_EVERY = pd.Timedelta(days=19)
 EVENT_LENGTH = pd.Timedelta(hours=36)
+
+
+def project_market(prices, stacks, forecasts, seed=0):
+    """EMA's data with the market projected over the periods of `forecasts` after `prices` ends (November).
+
+    `prices` is load_prices(), `stacks` EMA's offers (load_stacks(ALL_STACKS)) and `forecasts`
+    load_forecasts(cutoff=pd.Timedelta(0)). Returns (prices, stacks) with the projected periods added. To
+    `prices`: their net demand and requirements (project_system), and the prices and unmet MW of the projected
+    market cleared without our bids. To `stacks`: their offers (project_stacks, with `seed`). So bids can be
+    scored there as in any other window (backtest): at those prices, or by clearing the market again with them.
+    """
+    system = project_system(forecasts[forecasts["period_sgt"] > prices["period_sgt"].max()])
+    stacks = pd.concat([stacks, project_stacks(stacks, forecasts, seed)], ignore_index=True)
+    without_us = clear_market(no_bids(system["period_sgt"]), system, stacks, history=prices)
+    our_mw = [f"{key}_mw" for key in PRODUCTS.values()]  # all 0, since we didn't bid
+    projected = system.merge(without_us.drop(columns=our_mw), on="period_sgt")
+    projected.insert(1, "period", timing.trading_period(projected["period_sgt"]))
+    return pd.concat([prices, projected], ignore_index=True), stacks
 
 
 def project_system(forecasts):

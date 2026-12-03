@@ -12,37 +12,42 @@ from src.backtest import backtest, compare, evaluate, split_window
 from src.clearing import clear_market, clear_price_taker
 from src.reference_strategies import all_in, perfect_foresight
 
-# Strategies see the prices before START (Jul-Aug). At fixed prices they are scored up to FIXED_END
-# (Sep-Oct). With the market cleared again, they are scored up to RECLEARED_END (1 Sep - 3 Oct): 3 Oct is
-# the last day of the training offer stacks, and the later stacks are in EMA's test file, for November only.
-START = "2026-09-01"
-FIXED_END = "2026-11-01"
-RECLEARED_END = "2026-10-04"
+# Each test scores a strategy's bids over a window, after it has seen the prices before the window.
+# - Sep-Oct: strategies see Jul-Aug. Re-cleared, the window ends on 3 Oct, the last day of the training offer
+#   stacks: the later ones, in EMA's test file, are kept for November.
+# - November, the month EMA scores: strategies see Jul-Oct. EMA keeps November's outcomes, so its market is
+#   projected (project_market() in src/projection.py). Its fixed prices are the projected ones, without our bids.
+START, FIXED_END = "2026-09-01", "2026-11-01"  # Sep-Oct
+TESTS = {  # name: (the window's first day, the day after its last, how our bids clear)
+    "Sep-Oct, fixed prices": (START, FIXED_END, "fixed prices"),
+    "1 Sep - 3 Oct, re-cleared": (START, "2026-10-04", "re-cleared"),
+    "November (projected), fixed prices": ("2026-11-01", "2026-12-01", "fixed prices"),
+    "November (projected), re-cleared": ("2026-11-01", "2026-12-01", "re-cleared"),
+}
 SPLIT = battery.SAFE_SPLIT  # all the round-trip loss on discharge: the worst case for SOC (notebook 02)
 
 
-def scorecard(strategies, prices, stacks, start=START, fixed_end=FIXED_END, recleared_end=RECLEARED_END):
-    """Total revenue ($) of each strategy in the four standard tests, with two reference rows for scale.
+def scorecard(strategies, prices, stacks, tests=TESTS):
+    """Total revenue ($) of each strategy in each of `tests`, with two reference rows for scale.
 
-    `strategies` is {name: strategy}, each with its own settings (functools.partial). Each one sees the
-    prices before `start`, and its bids are scored from `start`:
-    - at fixed prices, up to `fixed_end`;
-    - re-cleared: the market is cleared again with its bids (from `stacks`, load_stacks()), up to
-      `recleared_end`. So the two cover different days: compare strategies within a column.
+    `strategies` is {name: strategy}, each with its own settings (functools.partial). `prices` and `stacks` are
+    EMA's, with November's market projected (project_market()). In each test, a strategy sees the prices before
+    the window, and its bids are scored over the window:
+    - at fixed prices, as if our bids don't move prices;
+    - or re-cleared: the market is cleared again with our bids in it, from `stacks`.
     Each is run without and with RC386's SOC limits on reserves, which EMA hasn't confirmed
-    (`reserve_headroom` in src/rules.py).
+    (`reserve_headroom` in src/rules.py). The tests cover different days: compare strategies within a column.
     The reference rows are all regulation (100 MW at $0.00), and perfect foresight, which plans with the
-    actual prices, and with RC386 in its tests. It's an upper bound only at fixed prices.
+    window's prices, and with RC386 in its tests. It's an upper bound only at fixed prices.
     The last column is the most SOC breach periods in any one test (see `summarise`).
     """
-    tests = {  # how our bids clear, and the end of the window
-        "fixed prices": (clear_price_taker, fixed_end),
-        "re-cleared": (partial(clear_market, stacks=stacks, history=prices), recleared_end),
-    }
+    clears = {"fixed prices": clear_price_taker,
+              "re-cleared": partial(clear_market, stacks=stacks, history=prices)}
     strategies = {"all regulation": partial(all_in, product="Regulation"), **strategies}
     revenue, breaches = {}, {}
-    for test, (clear, end) in tests.items():
+    for test, (start, end, clearing) in tests.items():
         _, window = split_window(prices, start, end)
+        clear = clears[clearing]
         for headroom, rc386 in [(False, "without RC386"), (True, "with RC386")]:
             results = {name: backtest(strategy, prices, start, end, SPLIT, clear, headroom)
                        for name, strategy in strategies.items()}

@@ -2,11 +2,11 @@ from functools import partial
 
 import pandas as pd
 import pytest
-from helpers import market_inputs, no_bids, offers_table, prices_table
+from helpers import market_inputs, offers_table, prices_table
 
 from src import battery
 from src.backtest import backtest, evaluate, summarise
-from src.bids import bid_table
+from src.bids import bid_table, no_bids
 from src.clearing import clear_market
 from src.reference_strategies import all_in, perfect_foresight
 

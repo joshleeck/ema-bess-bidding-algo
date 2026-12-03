@@ -81,7 +81,7 @@ def clear_market(bids, system, stacks, ramp_share=RAMP_SHARE, history=None):
     `system` are cleared first, then left out of the result. With none, the first period has no limit.
     That matches EMA's prices on 1 Jul, where its run seems to start (notebook 03).
     Returns the clearing table, plus the MW of each reserve requirement left unmet (unmet_{key}_mw,
-    named as in load_prices()). An empty bid table gives the market without us.
+    named as in load_prices()). An empty bid table (no_bids() in src/bids.py) gives the market without us.
     """
     periods = system
     if history is not None:

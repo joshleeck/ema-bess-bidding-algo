@@ -66,7 +66,7 @@ Items marked *(planned)* don't exist yet.
 │   ├── clearing.py           # clear our bids: at fixed prices, or by clearing the market again with them
 │   ├── backtest.py           # backtest: check bids -> clear -> deliver within SOC -> revenue
 │   ├── scorecard.py          # the standard tests every strategy is compared on
-│   ├── projection.py         # November's market for scoring: offers, outages, net demand, requirements
+│   ├── projection.py         # November's market for scoring: offers, outages, net demand, requirements, prices
 │   ├── planning.py           # best schedule for given prices; turn a schedule into bids
 │   ├── reference_strategies.py  # simple strategies and the perfect-foresight upper bound
 │   ├── bidding.py            # our bidding strategy (average-day plan, with the tight rule)
@@ -136,7 +136,7 @@ The algorithm uses only information that would have been available at the time o
 
 **Offer stacks:** `available_stacks()` in `src/data_loading.py` enforces the 28-day delay rule (tested in `tests/test_data_loading.py`). By default it keeps only stacks published by gate closure; `stack_delay_mode` in `src/rules.py` can switch it to the trading-date rule (see "Rules EMA Hasn't Confirmed"). Our current strategy (`average_day_plan`) does not read offer stacks yet.
 
-**Scoring November:** `src/projection.py` projects November's market, so that bids can be scored there by clearing the market again with them (notebook 06). It uses each period's latest forecast, issued 30 minutes before it (`load_forecasts(cutoff=pd.Timedelta(0))`), in place of the actual outcome. That's after gate closure, so it is for scoring only: the bidding code never uses it.
+**Scoring November:** `src/projection.py` projects November's market (`project_market()`, notebook 06), so that bids can be scored there: at its prices without our bids, or by clearing the market again with them. The scorecard scores every strategy there (`src/scorecard.py`). It uses each period's latest forecast, issued 30 minutes before it (`load_forecasts(cutoff=pd.Timedelta(0))`), in place of the actual outcome. That's after gate closure, so it is for scoring only: the bidding code never uses it.
 
 **External data:** The Call for Participation (§6) mentions external data, but EMA's Phase 1 dataset email (Part 1) requires participants to use *only* EMA-provided data. We follow the stricter email rule.
 

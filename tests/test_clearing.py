@@ -1,8 +1,8 @@
 import pandas as pd
 import pytest
-from helpers import market_inputs, no_bids, offers_table, prices_table
+from helpers import market_inputs, offers_table, prices_table
 
-from src.bids import bid_table
+from src.bids import bid_table, no_bids
 from src.clearing import RAMP_SHARE, clear_market, clear_period, clear_price_taker
 
 NO_RESERVES = {"Primary Reserve": 0.0, "Contingency Reserve": 0.0, "Regulation": 0.0}

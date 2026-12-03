@@ -3,17 +3,11 @@
 import pandas as pd
 
 from src import timing
-from src.bids import bid_table
 
 
 def periods(n):
     """Start times of n consecutive trading periods from 1 Nov 2026 00:00 SGT."""
     return pd.date_range("2026-11-01", periods=n, freq=timing.PERIOD_LENGTH, tz=timing.TZ)
-
-
-def no_bids(times):
-    """An empty bid table (bid_table leaves out 0 MW bands)."""
-    return bid_table(times, "Energy", 6, 0.0, 0.0)
 
 
 def offers_table(*offers):
