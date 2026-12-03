@@ -42,6 +42,12 @@ def bid_table(period_sgt, product, band, price, mw):
     return bids[bids["mw"] != 0].reset_index(drop=True)
 
 
+def no_bids(period_sgt):
+    """An empty bid table for the periods in `period_sgt` (bid_table leaves out 0 MW bands). Clearing the market
+    with it gives the market without us."""
+    return bid_table(period_sgt, "Energy", 6, 0.0, 0.0)
+
+
 def validate_bids(bids, price_limits=None, reserve_decimals=_UNSET, skip=None, rules=None):
     """Check bids against the offer rules. Returns a list of breaches; an empty list means valid.
 

@@ -26,6 +26,7 @@ TRAINING_STACKS_PART_1 = PART_1 / "(Part 1) training_offer_stacks_with_delay.csv
 TRAINING_STACKS_PART_2 = PART_2 / "(Part 2)training_offer_stacks_with_delay.csv"  # no space after "(Part 2)"
 TEST_FORECASTS = TEST / "november_pre_dispatch_forecasts.csv"
 TEST_STACKS = TEST / "testing_delayed_offer_stacks.csv"
+ALL_STACKS = (TRAINING_STACKS_PART_1, TRAINING_STACKS_PART_2, TEST_STACKS)  # all EMA's offers, 3 Jun - 2 Nov
 
 
 def read_csvs(paths, times, **options):
