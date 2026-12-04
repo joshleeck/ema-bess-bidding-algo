@@ -41,7 +41,7 @@ def test_reserve_band_clears_only_below_the_price():
 
 def test_periods_without_bids_clear_nothing():
     prices = prices_table(energy=[100.0, 200.0])
-    bids = bid_table(prices["period_sgt"][:1], "Energy", 6, 50.0, 10.0)
+    bids = bid_table(prices["period_sgt"][:1], "Energy", 1, 50.0, 10.0)
     assert clear_price_taker(bids, prices)["energy_mw"].tolist() == [10.0, 0.0]
 
 
@@ -196,6 +196,6 @@ def test_our_battery_has_no_ramp_limit():
     offers = offers_table(("A", "Energy", 20.0, 500.0, 500.0))
     stacks, system = market_inputs(offers, net_demand_mw=[200.0, 200.0])
     times = system["period_sgt"]
-    bids = pd.concat([bid_table(times[:1], "Energy", 1, 5000.0, -100.0),
-                      bid_table(times[1:], "Energy", 6, 0.0, 100.0)], ignore_index=True)
+    bids = pd.concat([bid_table(times[:1], "Energy", 1, 4500.0, -100.0),
+                      bid_table(times[1:], "Energy", 1, 0.0, 100.0)], ignore_index=True)
     assert clear_market(bids, system, stacks)["energy_mw"].tolist() == pytest.approx([-100.0, 100.0])

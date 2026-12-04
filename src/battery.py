@@ -1,112 +1,102 @@
 """The competition battery (BESS): its parameters, how its state of charge (SOC) moves, and how much
-reserve its SOC can back.
+reserve it can hold.
 
-Parameters come from the template's Assumptions sheet. SOC is in MWh. Energy MW use the market's
-sign convention: positive = discharging (selling), negative = charging (buying). Holding reserve or
-regulation does not change SOC (EMA assumes 0 MWh activation).
-
-The functions here take the loss split as an argument. Which split to plan and score with, and whether
-reserves need SOC behind them (RC386), are settings in src/rules.py, because EMA hasn't confirmed them.
+Parameters come from the template's Assumptions sheet and EMA's FAQ. SOC is in MWh. Energy MW use the
+market's sign convention: positive = discharging (selling), negative = charging (buying). Holding reserve
+or regulation does not change SOC (EMA assumes 0 MWh activation).
 """
 
 import numpy as np
 
-POWER_MW = 100.0  # energy + all reserves offered in a period must fit within this
+POWER_MW = 100.0  # energy (charging counts as negative, FAQ 11-12) + all reserves in a period fit within this
 CAPACITY_MWH = 100.0
 SOC_MIN_MWH = 0.05 * CAPACITY_MWH
 SOC_MAX_MWH = 0.95 * CAPACITY_MWH
-SOC_START_MWH = 0.50 * CAPACITY_MWH  # at day 1, period 1
+SOC_START_MWH = 0.50 * CAPACITY_MWH  # at day 1, period 1; then carried over, never reset (FAQ 5)
 ROUND_TRIP_EFFICIENCY = 0.85
+# The loss is split evenly between charging and discharging: about 92.20 % each (FAQ 7)
+CHARGE_EFFICIENCY = DISCHARGE_EFFICIENCY = ROUND_TRIP_EFFICIENCY**0.5
 PERIOD_HOURS = 0.5
 
-# EMA doesn't say how the round-trip loss splits between charging and discharging.
-# Each option is (charging efficiency, discharging efficiency); the two always multiply to 0.85.
-EFFICIENCY_SPLITS = {
-    "even": (ROUND_TRIP_EFFICIENCY**0.5, ROUND_TRIP_EFFICIENCY**0.5),
-    "all_on_charge": (ROUND_TRIP_EFFICIENCY, 1.0),
-    "all_on_discharge": (1.0, ROUND_TRIP_EFFICIENCY),
-}
-# Plans made for this split stay within the SOC limits whichever split EMA uses (notebook 02, section 3).
-SAFE_SPLIT = "all_on_discharge"
 
-
-def max_charge_mw(soc, split):
+def max_charge_mw(soc):
     """Most MW the battery can charge for a whole period, starting at `soc`, without passing SOC max."""
-    charge_eff, _ = EFFICIENCY_SPLITS[split]
-    return min(POWER_MW, max(0.0, (SOC_MAX_MWH - soc) / (charge_eff * PERIOD_HOURS)))
+    return min(POWER_MW, max(0.0, (SOC_MAX_MWH - soc) / (CHARGE_EFFICIENCY * PERIOD_HOURS)))
 
 
-def max_discharge_mw(soc, split):
+def max_discharge_mw(soc):
     """Most MW the battery can discharge for a whole period, starting at `soc`, without passing SOC min."""
-    _, discharge_eff = EFFICIENCY_SPLITS[split]
-    return min(POWER_MW, max(0.0, (soc - SOC_MIN_MWH) * discharge_eff / PERIOD_HOURS))
+    return min(POWER_MW, max(0.0, (soc - SOC_MIN_MWH) * DISCHARGE_EFFICIENCY / PERIOD_HOURS))
 
 
-def step(soc, mw, split):
+def step(soc, mw):
     """Run the battery at `mw` for one period, starting at `soc`.
 
     Returns (MW actually delivered, SOC at the end of the period). If `mw` would take SOC past a
     limit, only the part that fits is delivered.
     """
-    charge_eff, discharge_eff = EFFICIENCY_SPLITS[split]
     if mw >= 0:
-        mw = min(mw, max_discharge_mw(soc, split))
-        return mw, soc - mw * PERIOD_HOURS / discharge_eff
-    mw = max(mw, -max_charge_mw(soc, split))
-    return mw, soc - mw * PERIOD_HOURS * charge_eff
+        mw = min(mw, max_discharge_mw(soc))
+        return mw, soc - mw * PERIOD_HOURS / DISCHARGE_EFFICIENCY
+    mw = max(mw, -max_charge_mw(soc))
+    return mw, soc - mw * PERIOD_HOURS * CHARGE_EFFICIENCY
 
 
-def run(energy_mw, split):
+def run(energy_mw):
     """Run the battery through consecutive periods at `energy_mw`, from the starting SOC (see `step`).
 
     Returns two lists, with one value per period: the MW delivered, and the SOC at the end (MWh).
     """
     soc, delivered, soc_at_end = SOC_START_MWH, [], []
     for mw in energy_mw:
-        mw, soc = step(soc, mw, split)
+        mw, soc = step(soc, mw)
         delivered.append(mw)
         soc_at_end.append(soc)
     return delivered, soc_at_end
 
 
-def reserve_limits(split):
-    """RC386's four limits on the reserves held in a period (Appendix 6D, D.19A.1-4).
+def reserve_limits(room_to_charge):
+    """The limits SOC puts on the reserves held in a period.
 
     Returns one tuple per limit, ((primary, contingency, regulation), start, end, constant), meaning:
 
         MWh the reserves need   primary x its MW + contingency x its MW + regulation x its MW
         <= MWh there is         start x SOC at the start + end x SOC at the end + constant
 
-    RC386 also counts the period's energy. Here, that is already in the SOC at the end.
+    EMA's FAQ 8: the SOC above SOC min must be able to deliver all the reserves, and any discharging, for the
+    whole period. Discharging is already in the SOC at the end (limit 2). Charging doesn't count (FAQ 8 counts
+    only discharging), so the SOC at the start must be enough as well (limit 1).
+    With `room_to_charge` (RC386, Appendix 6D, D.19A.4), there must also be room below SOC max to charge for
+    the whole period, in case regulation is called downwards (limit 3).
     """
-    charge_eff, discharge_eff = EFFICIENCY_SPLITS[split]
-    out = 1 / discharge_eff  # MWh of SOC used per MWh delivered
-    return [
-        # 1. 30 min of regulation, with 10 min of primary and then 20 min of contingency
-        ((out * 10 / 60, out * 20 / 60, out * 30 / 60), 0, 1, -SOC_MIN_MWH),
-        # 2. the first 10 min of regulation and primary, when a third of the period's energy has moved
-        ((out * 10 / 60, 0, out * 10 / 60), 2 / 3, 1 / 3, -SOC_MIN_MWH),
-        # 3. 30 min of regulation and contingency
-        ((0, out * 30 / 60, out * 30 / 60), 0, 1, -SOC_MIN_MWH),
-        # 4. room to charge for 30 min of regulation (primary and contingency only discharge)
-        ((0, 0, charge_eff * 30 / 60), 0, -1, SOC_MAX_MWH),
+    out = PERIOD_HOURS / DISCHARGE_EFFICIENCY  # MWh of SOC used to deliver 1 MW for the whole period
+    limits = [
+        ((out, out, out), 1, 0, -SOC_MIN_MWH),
+        ((out, out, out), 0, 1, -SOC_MIN_MWH),
     ]
+    if room_to_charge:
+        limits.append(((0, 0, PERIOD_HOURS * CHARGE_EFFICIENCY), 0, -1, SOC_MAX_MWH))
+    return limits
 
 
-def backed_share(reserve_mw, soc_at_end, split):
-    """The share (0 to 1) of each period's reserves that SOC can back (see `reserve_limits`).
+def backed_share(reserve_mw, energy_mw, soc_at_end, room_to_charge):
+    """The share (0 to 1) of each period's reserves that the battery can hold: within 100 MW together with its
+    energy, charging counting as negative (FAQ 11-12), and with SOC behind them (`reserve_limits`).
 
     `reserve_mw` has a row each for primary, contingency and regulation, and a column for each period.
-    `soc_at_end` is from `run`. If they don't all fit, all three are cut by the same share.
+    `energy_mw` and `soc_at_end` are from `run`. If the reserves don't all fit, all three are cut by the same share.
     """
     soc_at_end = np.asarray(soc_at_end, dtype=float)
     if len(soc_at_end) == 0:
         return np.array([], dtype=float)
     soc_at_start = np.append(SOC_START_MWH, soc_at_end[:-1])
+    # (what the reserves need, what there is): first MW, then MWh for each of the reserve_limits
+    limits = [(np.sum(reserve_mw, axis=0), POWER_MW - np.asarray(energy_mw, dtype=float))]
+    for mwh_per_mw, start, end, constant in reserve_limits(room_to_charge):
+        limits.append((np.dot(mwh_per_mw, reserve_mw), start * soc_at_start + end * soc_at_end + constant))
     share = np.ones(len(soc_at_end))
-    for mwh_per_mw, start, end, constant in reserve_limits(split):
-        need = np.dot(mwh_per_mw, reserve_mw)
-        room = np.maximum(start * soc_at_start + end * soc_at_end + constant, 0)
+    for need, room in limits:
+        room = np.maximum(room, 0)
         short = need > room
         share[short] = np.minimum(share[short], room[short] / need[short])
     return share

@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from src import rules as rule_config
 from src import timing
 
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -94,8 +93,8 @@ def load_stacks(paths=(TRAINING_STACKS_PART_1, TRAINING_STACKS_PART_2)):
     capacity that period) and outage_status. Price and MW are named as in our bid table, and the
     products use the template's names, so the stacks and our bids read the same way.
 
-    Part 1 labels 3-30 Jun 8 hours late. Its `period` numbers are right (notebook 01, section 5), so
-    those rows are moved back 8 hours to match them.
+    Part 1 labels 3-30 Jun 8 hours late. EMA's email says the `period` numbers are right (notebook 01,
+    section 5), so those rows are moved back 8 hours to match them.
     """
     stacks = read_csvs(paths, times=["period_sgt"], index_col=0)
     shifted = timing.trading_period(stacks["period_sgt"]) != stacks["period"]
@@ -111,22 +110,13 @@ def load_stacks(paths=(TRAINING_STACKS_PART_1, TRAINING_STACKS_PART_2)):
     return stacks.reset_index(drop=True)
 
 
-def available_stacks(stacks, trading_time, rules=None):
-    """Return only the rows of `stacks` available when bidding for `trading_time` (28-day delay rule).
+def available_stacks(stacks, trading_time):
+    """Return only the rows of `stacks` available when bidding for the period starting at `trading_time`.
 
-    `rules.stack_delay_mode` picks the reading (see src/rules.py):
-    - "publication_time" (default): only stacks published by gate closure (`trading_time` - 65 min), by EMA's
-      assumed_publication_time_sgt column (`period_sgt` + 28 days 8 h). This also meets the template's rule.
-    - "trading_date": bids for trading date D may use stacks for trading dates up to D - 28 calendar days,
-      as in EMA's email example. Some of these are published after gate closure.
+    EMA's email: a stack is published exactly 28 days after its period starts (not at the time in EMA's
+    assumed_publication_time_sgt column), and a bid may use it only if it's published by gate closure, 65 minutes
+    before the period starts. So bids for 30 Nov 00:00, final at 29 Nov 22:55, see stacks up to 1 Nov 22:30.
     """
-    active = rules or rule_config.DEFAULT
-    target = timing.to_sgt([trading_time])[0]
-    period_sgt = timing.to_sgt(stacks["period_sgt"])
-    if active.stack_delay_mode == "trading_date":
-        cutoff_date = target.normalize() - timing.STACK_DELAY
-        keep = period_sgt.normalize() <= cutoff_date
-    else:
-        published = period_sgt + timing.STACK_DELAY + timing.PUBLICATION_OFFSET
-        keep = published <= target - timing.GATE_CLOSURE
+    published = timing.to_sgt(stacks["period_sgt"]) + timing.STACK_DELAY
+    keep = published <= timing.to_sgt([trading_time])[0] - timing.GATE_CLOSURE
     return stacks.loc[keep].reset_index(drop=True)

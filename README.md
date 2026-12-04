@@ -18,7 +18,9 @@ A bidding algorithm for a hypothetical **100 MW / 100 MWh Battery Energy Storage
 5. [Strategy Description](#strategy-description)
 6. [Timing and No-Lookahead Compliance](#timing-and-no-lookahead-compliance)
 7. [BESS Operating Constraints](#bess-operating-constraints)
-8. [Rules EMA Hasn't Confirmed](#rules-ema-hasnt-confirmed)
+8. [Rules EMA Has Confirmed](#rules-ema-has-confirmed)
+9. [Rules EMA Hasn't Confirmed](#rules-ema-hasnt-confirmed)
+10. [Submission](#submission)
 
 ---
 
@@ -64,7 +66,7 @@ Items marked *(planned)* don't exist yet.
 │   ├── bids.py               # the bid table: offer-rule checks, template layout
 │   ├── data_loading.py       # read the EMA files and enforce timing cutoffs
 │   ├── clearing.py           # clear our bids: at fixed prices, or by clearing the market again with them
-│   ├── backtest.py           # backtest: check bids -> clear -> deliver within SOC -> revenue
+│   ├── backtest.py           # backtest: check bids -> clear -> deliver within the battery's limits -> revenue
 │   ├── scorecard.py          # the standard tests every strategy is compared on
 │   ├── projection.py         # November's market for scoring: offers, outages, net demand, requirements, prices
 │   ├── planning.py           # best schedule for given prices; turn a schedule into bids
@@ -130,13 +132,13 @@ The algorithm uses only information that would have been available at the time o
 | Information | Rule applied |
 |-------------|--------------|
 | Pre-dispatch forecasts | Only forecasts available before **gate closure**, assumed to be **65 minutes before** the start of the trading period. Example: for a period starting 12:00 pm, only forecasts available by 10:55 am are used. |
-| Historical offer stacks | Only offer stacks **published by gate closure**, by EMA's `assumed_publication_time_sgt` column (the period's start + 28 days 8 hours). Example: for the period starting 30 November 00:00 (gate closure 29 November 22:55), only offer stacks up to 1 November 14:30 are used. This is stricter than "28 calendar days after the trading date", which would allow all of 2 November. |
+| Historical offer stacks | Only offer stacks **published by gate closure**. EMA's email: a stack is published exactly 28 days after its period starts (ignore the `assumed_publication_time_sgt` column). Example: for the period starting 30 November 00:00 (gate closure 29 November 22:55), only offer stacks up to 1 November 22:30 are used. |
 
 **Forecasts:** `load_forecasts()` in `src/data_loading.py` keeps only the latest forecast issued by gate closure for each period (tested in `tests/test_data_loading.py`). It never reads the training file's actual load and solar. It loads the Jul–Oct and November forecasts together, because November's tight level comes from how tight past shortages were forecast to be. `tests/test_bidding.py` also checks that a later forecast never changes an earlier bid, for any product.
 
-**Offer stacks:** `available_stacks()` in `src/data_loading.py` enforces the 28-day delay rule (tested in `tests/test_data_loading.py`). By default it keeps only stacks published by gate closure; `stack_delay_mode` in `src/rules.py` can switch it to the trading-date rule (see "Rules EMA Hasn't Confirmed"). Our current strategy (`average_day_plan`) does not read offer stacks yet.
+**Offer stacks:** `available_stacks()` in `src/data_loading.py` keeps only the stacks published by gate closure (tested in `tests/test_data_loading.py`). Part 1 labels its stacks for 3–30 Jun 8 hours late. EMA's email confirms that their period numbers are right, so `load_stacks()` moves them back. Our current strategy (`average_day_plan`) does not read offer stacks yet.
 
-**Scoring November:** `src/projection.py` projects November's market (`project_market()`, notebook 06), so that bids can be scored there: at its prices without our bids, or by clearing the market again with them. The scorecard scores every strategy there (`src/scorecard.py`). It uses each period's latest forecast, issued 30 minutes before it (`load_forecasts(cutoff=pd.Timedelta(0))`), in place of the actual outcome. That's after gate closure, so it is for scoring only: the bidding code never uses it.
+**Scoring November:** `src/projection.py` projects November's market (`project_market()`, notebook 06), so that bids can be scored there by clearing the market again with them, as EMA does (FAQ 3). The scorecard scores every strategy there (`src/scorecard.py`). It uses each period's latest forecast, issued 30 minutes before it (`load_forecasts(cutoff=pd.Timedelta(0))`), in place of the actual outcome. That's after gate closure, so it is for scoring only: the bidding code never uses it.
 
 **External data:** The Call for Participation (§6) mentions external data, but EMA's Phase 1 dataset email (Part 1) requires participants to use *only* EMA-provided data. We follow the stricter email rule.
 
@@ -152,32 +154,50 @@ The hypothetical battery is **100 MW / 100 MWh**. Because dispatch and SOC are u
 - *Round-trip efficiency, if applicable*
 - *SOC uncertainty, since SOC is determined by EMA's market simulation*
 
+## Rules EMA Has Confirmed
+
+EMA's Phase 1 FAQ and its timestamp email (Dec 2026) settled these. The code follows them, with no setting to change.
+
+| Rule | Source | In the code |
+|---|---|---|
+| EMA clears the market again with each participant's bids in it, one participant at a time | FAQ 3 | `clear_market()` in `src/clearing.py`; every scorecard test |
+| Revenue in each period = price × MW × 0.5 h, for every product; charging is a cost | FAQ 4 | `settle()` in `src/backtest.py` |
+| SOC starts at 50 % (1 Nov, period 1) and carries over, never reset. No feedback while bidding | FAQ 5–6 | `battery.SOC_START_MWH`, `battery.run()` |
+| The 85 % round-trip loss is split evenly: about 92.20 % on charge and on discharge | FAQ 7 | `battery.CHARGE_EFFICIENCY`, `battery.DISCHARGE_EFFICIENCY` |
+| The SOC above 5 % must be able to deliver all the reserves, and any discharging, for the whole half hour. At 10 % SOC, that's 10 MW before the loss, 9.22 MW after | FAQ 8 | `battery.reserve_limits()`: planned for in `best_schedule()`, checked in `settle()` |
+| MW that don't fit within the battery's limits are cut back, not penalised, and revenue is paid on what's left | FAQ 9 | `settle()`, which counts each such period as an SOC breach |
+| No limit on cycles | FAQ 10 | |
+| Energy, with charging negative, plus all three reserves must fit within 100 MW. Each direction of energy can offer up to 100 MW, and the battery only charges or discharges in a period, not both | FAQ 11–12 | `validate_bids()` in `src/bids.py`, `best_schedule()` in `src/planning.py`, `battery.backed_share()` |
+| Primary and contingency are counted separately | FAQ 13 | the 100 MW and SOC limits add up all three reserves |
+| Offer prices from \$0 to \$4,500/MWh, inclusive, in every product | FAQ 14 | `MIN_PRICE`, `MAX_PRICE` in `src/bids.py`. We bid to charge at \$4,500 and offer the rest at \$0.00, so every bid clears |
+| Bands are filled from band 1, with prices rising, and charging priced below discharging (no bands 1–5 / 6–10 split). A charging offer clears only if its price is above the clearing price, and a discharging offer only if below | FAQ 16 | `validate_bids()`; `schedule_bids()` bids each product in band 1; `clear_price_taker()` |
+| Forecasts and other information only if published by gate closure, 65 min before the period | FAQ 17 | `timing.GATE_CLOSURE`, `load_forecasts()` |
+| Offer stacks: published exactly 28 days after their period starts. Part 1's period numbers are right | Timestamp email | `available_stacks()`, `load_stacks()` |
+
 ## Rules EMA Hasn't Confirmed
 
-EMA's hackathon documents don't settle these rules—some come from the live Singapore Wholesale Electricity Market (SWEM) rules rather than the hackathon brief—so we don't know if EMA's simulator will enforce them. By default we follow the conservative option where breaking a rule could cost far more than following it.
+These come from the live Singapore Wholesale Electricity Market (SWEM) rules, which EMA hasn't said it applies. By default we follow the conservative option where breaking a rule could cost far more than following it.
 
-All unconfirmed rule toggles live in one place: `Rules` / `DEFAULT` in `src/rules.py`. You can either edit defaults in `src/rules.py` or pass a modified copy (`rules=rules.DEFAULT.replace(...)`) to any function with a `rules` argument, such as `average_day_plan()`, `validate_bids()` and `backtest()`. In `backtest()` and `evaluate()`, `rules` only sets how the bids are checked and scored: a strategy takes its own (`partial(average_day_plan, rules=...)`).
+All of them live in one place: `Rules` / `DEFAULT` in `src/rules.py`. You can either edit the defaults there or pass a modified copy (`rules=rules.DEFAULT.replace(...)`) to any function with a `rules` argument, such as `average_day_plan()`, `validate_bids()` and `backtest()`. In `backtest()` and `evaluate()`, `rules` only sets how the bids are checked and scored: a strategy takes its own (`partial(average_day_plan, rules=...)`).
 
-| Rule | Where it comes from | Setting in `src/rules.py` | Default | To toggle / change |
+| Rule | Where it comes from | Setting in `src/rules.py` | Default | To change |
 |---|---|---|---|---|
-| Reserves and regulation need SOC headroom behind them (enough stored energy to deliver, and room to charge for regulation) | RC386 (Appendix 6D, D.19A.1–4, effective 12 Aug 2025); Template *Assumptions* instead states 0 MWh activation | `reserve_headroom` | `True` | `False` |
-| How the 15 % round-trip loss (85 % RTE) splits between charging and discharging (`even`, `all_on_charge`, `all_on_discharge`) | Call for Participation §3 & Template *Assumptions* give only the total 85 % RTE | `planning_split`, `evaluation_split` | `"all_on_discharge"`, `"even"` | Any key in `battery.EFFICIENCY_SPLITS` (planning for `"all_on_discharge"` stays within SOC & headroom limits under all 3 splits) |
-| Highest and lowest offer prices for each product (Energy ±\$4,500, Primary \$4,250, Contingency \$3,250, Regulation \$300) | RC383 5.2B.3, Chapter 6 (5.3.4 & 5.4.5), [Appendix 6J (1 Jan 2026)](https://www.home.emcsg.com/-/media/Market-Administration/Market-Rules/01Jan2026/Clean/Appendix-6J-Price-Limits-and-Constraint-Violation-Penalties-1Jan26.pdf) J.1.7 & J.2 (`VoLL = $5,000`, `CDC = -$5,000`). Note: EMA's synthetic Regulation clearing prices reach \$1,200/MWh vs Appendix 6J's \$300 offer cap | `price_limits` | Appendix 6J caps | Set product cap to `float("inf")` (or EMA's cap); `schedule_bids()` automatically caps charging bid price to `price_limits["Energy"]` |
+| Regulation can be called downwards, so it needs room below SOC max to charge for the whole period: a full battery can't hold regulation. In projected November, the plan made with it earns \$1.10M whether EMA checks it or not. Planned without it, the plan would earn \$1.27M if EMA doesn't check it, but \$0.45M if it does (notebook 06, section 6) | RC386 (Appendix 6D, D.19A.4, effective 12 Aug 2025). EMA's FAQ 8 mentions only the 5 % minimum | `regulation_room_to_charge` | `True` | `False` |
 | Reserve/regulation MW in 1 decimal place (EMA's synthetic stacks use 3 decimals; the template doesn't say). Storage has no such rule for energy MW (Chapter 6's 5.2.5 is for other plants: 5.2.1), so `best_schedule()` rounds them to 6 decimals, which makes them reproducible | Chapter 6, 5.3.5 and 5.4.6 | `reserve_decimals` | `1` | `6` (only drops solver noise) or `None` (no check or rounding; a period's total can then pass 100 MW by under 0.000001 MW) |
-| Charging only in Energy bands 1–5 and discharging only in bands 6–10 | RC383 Annex 1, 5.2B.2.4 (the template's *Bid Submission* example discharges in bands 1–3) | `rc383_energy_bands` | `True` | `False` (turns off band-range checks *and* switches generated discharge bids to start at band 1) |
-| The 100 MW combined cap counts charging and discharging bands together | Strict reading of Template *Instructions* vs RC383 §3.1.2b (only one direction can clear) | `strict_power_cap` | `True` | `False` (still checks `max(charge, discharge) + reserves <= 100 MW`) |
 | Prices in whole cents, and \$0.00 for any 0 MW band | RC383 5.2B.3.1 & 5.2B.4; Chapter 6, 5.3.4, 5.3.6, 5.4.5 & 5.4.7 | `whole_cent_prices`, `zero_mw_priced_zero` | `True`, `True` | `False` |
-| No negative prices for reserve or regulation offers | Chapter 6, 5.3.4 and 5.4.5 | `non_negative_reserve_prices` | `True` | `False` |
-| Offer stack 28-day delay: only stacks published by gate closure, by EMA's CSV column `assumed_publication_time_sgt` (`period_sgt + 28d 8h`), vs every stack up to trading date `D - 28` | Template *Instructions* (the column "indicates when the information is assumed to become available"; only stacks "published before their bidding decision" may be used) vs Email Part 1's example (bids for 30 Nov use stacks up to 2 Nov) | `stack_delay_mode` | `"publication_time"` | `"trading_date"` (less strict: for 30 Nov 00:00 it also uses 2 Nov stacks published after gate closure) |
-| Whether EMA re-clears the market with our bids or evaluates at fixed prices | Call for Participation §10 ("simulating the market outcomes arising from the bids") | `clear` option of `backtest()` / `evaluate()` | `clear_price_taker` | `partial(clear_market, stacks=..., history=...)` |
 
-**Additional notes on unconfirmed or out-of-scope SWEM rules:**
-- **Template rules always apply:** turning off `rc383_energy_bands` or `strict_power_cap` never disables the template's core rules (ascending prices, discharging priced strictly above charging, and `max(charge, discharge) + reserves <= 100 MW`).
-- **RC383 §3.2.2 (up to 200 MW reserves while charging, non-stacking primary/contingency under D.17.2.4A):** intentionally not used. Template *Instructions* explicitly caps combined Energy + Ancillary Services at 100 MW (matching its Period 1 example), and Notebook 03 confirms EMA's synthetic market engine sums all 4 products against each plant's `available_mw`.
+**Our readings, where EMA's FAQ leaves room** (not settings: the code follows them):
+- **Charging gives the reserves no SOC credit (FAQ 8).** FAQ 8 counts "Energy (discharging)" with the reserves, and doesn't say whether charging adds to what SOC can back. We read it strictly: the SOC at the start of the period must back all the reserves, and so must the SOC at the end, which also covers any discharging (`battery.reserve_limits()`). It's the safest reading: a plan that meets it meets the looser ones too. Under it, FAQ 12's example of charging 60 MW with 160 MW of reserves can't be held in full: charging 60 MW needs SOC of 67.3 MWh or less, which backs at most 115 MW.
+- **What gets cut, and in what order (FAQ 9).** Energy is cut first, as far as SOC requires. Then all three reserves are cut by the same share, until they fit within 100 MW with the energy delivered, and SOC backs them (`settle()`). Cuts come after clearing, so they don't move prices. Our strategy plans within these limits, so in our tests none of its MW are cut.
+- **The 100 MW check on offers (FAQ 11–12).** If a period offers to charge, its reserves can reach 100 MW plus the charging offered. Otherwise they share 100 MW with the discharging offered. FAQ 12's example offer (−60 and +60 MW, with 160 MW of reserves) passes (`validate_bids()`).
+- **Ties at the clearing price (FAQ 16 covers energy only).** `clear_price_taker` clears a reserve offer only if it's priced below the clearing price, as for discharging. `clear_market` solves the clearing's linear program, so a band priced exactly at the clearing price can clear in part (it doesn't use RC383's pro-rata tie-breaking, Annex 1 D.20A). The average-day plan bids only at \$0.00 and \$4,500, so for it this matters only when a clearing price is exactly one of those.
 - **Our battery's ramp rate (RC383 D.19.1.1A & D.19.1.2A):** not modelled. RC383 limits storage by ramp rates that EMA's template doesn't ask for, so neither our planning nor `clear_market` limits how fast our battery's energy changes. The synthetic plants' 42 % ramp share (`RAMP_SHARE`, notebook 03) was fitted to EMA's prices and doesn't apply to us.
-- **SOC / headroom violation consequence (CFP §10 & §19, Template *Assumptions*, RC383 Table 2 S/N 4):** `settle()` clips undeliverable energy/reserves and counts breach periods without an extra financial penalty; EMA could penalise or disqualify breaches, so our strategies target 0 breaches under all 3 RTE splits.
-- **Exact price-equality clearing & tie-breaking (RC383 §3.1.2c–d vs Annex 1 D.20A):** `clear_price_taker` follows RC383 §3.1.2c–d literally (strict `<` / `>`, no clearing on equality); `clear_market` solves the LP without D.20A pro-rata tie-breaking penalties.
-- **Notebooks:** Notebooks 02 and 05, and sections 2–6 of strategy 01 (`notebooks/strategies/01_average_day.ipynb`), were written before RC386 headroom was added, so they pass `HEADROOM = False` explicitly. Every strategy's results table (`scorecard()` in `src/scorecard.py`) runs each test with and without it. Pass `rules=rules.DEFAULT.replace(...)` (or `headroom=True/False`, `split=...`) to compare configurations.
+
+**Notebooks:** 02, 05, 06 and strategy 01 were run again under EMA's rules, and their findings rewritten. 01 and 03, whose outputs didn't change, have "Update" notes where the FAQ answered their questions. The versions from before the FAQ are in the git history (commit f2dd7c4).
+
+## Submission
+
+EMA's email: name the submission ZIP after the registered email address, with "@" replaced by "_", for example `emailaddress_email.com_Phase1submission.zip`.
 
 ## Disclaimer
 

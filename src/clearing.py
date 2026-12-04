@@ -3,7 +3,8 @@
 There are two ways to clear our bids:
 - clear_price_taker (M0): at fixed prices, which our bids don't move.
 - clear_market (M1 and M3): by clearing the market again, from the competitors' offers and our bids,
-  the way EMA's engine appears to (notebook 03). Our bids can move the prices.
+  the way EMA's engine appears to (notebook 03). Our bids can move the prices. This is how EMA scores
+  us (FAQ 3).
 
 Both return a clearing table, so everything after clearing (SOC, revenue) works the same for either.
 It has one row per period: the four prices ({key}_price) and the MW we cleared of each product
@@ -36,7 +37,8 @@ def clear_price_taker(bids, prices):
     """Clear `bids` at the fixed prices in `prices`. Returns the clearing table for its periods.
 
     A charge band (MW < 0) clears when its price is above the market price. A discharge band or a
-    reserve band (MW > 0) clears when its price is below the market price (RC383 section 3.1.2).
+    reserve band (MW > 0) clears when its price is below the market price (RC383 section 3.1.2; for energy,
+    EMA's FAQ 16 too).
     Bands clear whole, and a band priced exactly at the market price does not clear.
     """
     price_columns = [f"{key}_price" for key in PRODUCTS.values()]
@@ -114,9 +116,9 @@ def clear_period(offers, net_demand_mw, requirements, last_energy=None, ramp_sha
     `requirements` the MW needed of each reserve product. `last_energy` (facility_id -> MW) is each
     plant's energy in the period before; it turns on the ramp limit (a plant missing from it was at
     0 MW).
-    Our battery (BATTERY) isn't one of the plants, so it has no capacity or ramp limit. Its bids
-    already fit within 100 MW (validate_bids), and RC383 gives storage its own ramp rule (D.19.1.1A),
-    with ramp rates that EMA's template doesn't ask for.
+    Our battery (BATTERY) isn't one of the plants, so it has no capacity or ramp limit here. Any MW
+    that don't fit within its 100 MW or its SOC are cut after clearing (settle in src/backtest.py), and
+    RC383 gives storage its own ramp rule (D.19.1.1A), with ramp rates that EMA's template doesn't ask for.
     The linear program (notebook 01, section 1, plus the ramp limit):
 
         minimise    price x MW accepted, summed over all bands,
