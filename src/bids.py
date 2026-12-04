@@ -9,7 +9,7 @@ In code, bids have one row per price band, with columns:
 The template's "Bid Submission" sheet holds the same bids with one row per period and product, and
 the bands side by side (Price 1, Quantity 1, ..., Price 10, Quantity 10).
 
-Unconfirmed rule toggles (price limits, MW decimals, RC383 band rules, etc.) live in src/rules.py.
+Settings for the offer rules EMA hasn't confirmed (reserve MW decimals, whole cents) live in src/rules.py.
 """
 
 import numpy as np
@@ -26,6 +26,7 @@ PRODUCTS = {  # template name -> short name used in column names, e.g. "primary_
 }
 RESERVES = {product: key for product, key in PRODUCTS.items() if product != "Energy"}
 MAX_BANDS = {"Energy": 10, "Primary Reserve": 5, "Contingency Reserve": 5, "Regulation": 5}
+MIN_PRICE, MAX_PRICE = 0.00, 4500.00  # every offer price, in every product, inclusive (FAQ 14)
 TEMPLATE_KEYS = ["Trading Date", "Trading Period", "Product"]
 
 _UNSET = object()
@@ -45,23 +46,19 @@ def bid_table(period_sgt, product, band, price, mw):
 def no_bids(period_sgt):
     """An empty bid table for the periods in `period_sgt` (bid_table leaves out 0 MW bands). Clearing the market
     with it gives the market without us."""
-    return bid_table(period_sgt, "Energy", 6, 0.0, 0.0)
+    return bid_table(period_sgt, "Energy", 1, 0.0, 0.0)
 
 
-def validate_bids(bids, price_limits=None, reserve_decimals=_UNSET, skip=None, rules=None):
+def validate_bids(bids, reserve_decimals=_UNSET, skip=None, rules=None):
     """Check bids against the offer rules. Returns a list of breaches; an empty list means valid.
 
-    Rules come from the template's Instructions sheet, RC383 (Market Rules Chapter 6, section 5.2B) and the
-    rest of Chapter 6. Unconfirmed rules are configured via `rules` (default: src/rules.py DEFAULT), and can
-    also be overridden directly with `price_limits`, `reserve_decimals` (None disables) or `skip`.
+    The rules come from the template's Instructions sheet and EMA's FAQ, plus a few from the Market Rules (RC383
+    and Chapter 6) that EMA hasn't confirmed. Those are set by `rules` (default: src/rules.py DEFAULT), or
+    directly with `reserve_decimals` (None turns the check off) or `skip`.
     """
     active = rules or rule_config.DEFAULT
-    price_limits = active.price_limits if price_limits is None else price_limits
     reserve_decimals = active.reserve_decimals if reserve_decimals is _UNSET else reserve_decimals
     skip = active.skipped_rules() if skip is None else skip
-    missing = set(PRODUCTS) - set(price_limits)
-    if missing:  # a product without a limit would never be checked
-        raise ValueError(f"no price limit for {sorted(missing)}: use float('inf') for no limit")
 
     bids = bids.reset_index(drop=True)
     known_product = bids["product"].isin(list(PRODUCTS))
@@ -73,14 +70,12 @@ def validate_bids(bids, price_limits=None, reserve_decimals=_UNSET, skip=None, r
     period = bids["period_sgt"]
     charge_mw = bids["mw"].abs().where(charging, 0).groupby(period).transform("sum")
     discharge_mw = bids["mw"].where(discharging, 0).groupby(period).transform("sum")
-    total_mw = bids["mw"].abs().groupby(period).transform("sum")
+    reserve_mw = bids["mw"].where(~energy, 0).groupby(period).transform("sum")
+    # FAQ 11-12: charging counts as negative, so a battery that offers to charge can offer up to 100 MW more
+    # reserve. Without charging, discharging and reserves share the 100 MW (the template's power constraint).
+    energy_mw = np.where(charge_mw > 0, -charge_mw, discharge_mw)
     top_charge_price = bids["price"].where(charging).groupby(period).transform("max")
     cents = bids["price"] * 100
-    limit = bids["product"].map(price_limits)
-    # Energy has symmetric [-limit, +limit] bounds (Appendix 6J); reserves have an upper limit only
-    # (their $0 floor is checked separately by "negative price in a reserve product").
-    over_limit = pd.Series(np.where(energy, bids["price"].abs() > limit, bids["price"] > limit),
-                           index=bids.index)
     if reserve_decimals is None:
         too_many_decimals = pd.Series(False, index=bids.index)
     else:
@@ -96,18 +91,15 @@ def validate_bids(bids, price_limits=None, reserve_decimals=_UNSET, skip=None, r
         "band number not whole": bids["band"] % 1 != 0,
         "band listed twice": bids.duplicated(["period_sgt", "product", "band"]),
         "price not in whole cents": (cents - cents.round()).abs() > 1e-6,
-        "price beyond the limit": over_limit,
+        "price outside $0.00 to $4,500.00": (bids["price"] < MIN_PRICE) | (bids["price"] > MAX_PRICE),
         "0 MW band not priced at $0.00": (bids["mw"] == 0) & (bids["price"] != 0),
-        "negative price in a reserve product": ~energy & (bids["price"] < 0),
         "negative MW in a reserve product": ~energy & (bids["mw"] < 0),
         "too many decimals in a reserve MW": too_many_decimals,
-        "charging outside bands 1-5": charging & (bids["band"] > 5),
-        "discharging outside bands 6-10": discharging & (bids["band"] < 6),
         "prices not rising with band number": (price_rise <= 0).reindex(bids.index, fill_value=False),
         "discharging not priced above charging": discharging & (bids["price"] <= top_charge_price),
-        "energy + reserves over 100 MW":
-            total_mw - np.minimum(charge_mw, discharge_mw) > battery.POWER_MW + 1e-6,
-        "charging + discharging + reserves over 100 MW": total_mw > battery.POWER_MW + 1e-6,
+        "charging or discharging over 100 MW": (charge_mw > battery.POWER_MW + 1e-6)
+                                               | (discharge_mw > battery.POWER_MW + 1e-6),
+        "energy + reserves over 100 MW": reserve_mw + energy_mw > battery.POWER_MW + 1e-6,
     }
     unknown = set(skip) - set(breaches)
     if unknown:

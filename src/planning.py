@@ -16,40 +16,31 @@ from scipy.optimize import linprog
 
 from src import battery
 from src import rules as rule_config
-from src.bids import RESERVES, bid_table
+from src.bids import MAX_PRICE, MIN_PRICE, RESERVES, bid_table
 
 # Bid prices that always cleared in the training data, so a planned schedule is what actually happens:
-# charge whenever the energy price is below $4,500 (far above any price seen, max ~$2,058), and
-# discharge or hold reserve whenever the price is above $0.00 (every price seen is positive).
+# charge at the highest price allowed (FAQ 14), far above any price seen (max ~$2,058), and discharge or hold
+# reserve at the lowest, $0.00 (every price seen is positive).
 # If the market is cleared again with our bids (clear_market), and the plants can't cover both demand and
 # our charging, our charging bid sets the energy price. So would any price that always clears. What
 # protects us is not charging when tight (average_day_plan).
-DEFAULT_CHARGE_PRICE = 4500.00
-ALWAYS_CLEAR = 0.00
+ALWAYS_CHARGE, ALWAYS_CLEAR = MAX_PRICE, MIN_PRICE
 _UNSET = object()
 
 
-def always_charge_price(rules=None):
-    """Charging bid price that always clears while staying within the active Energy price limit."""
-    active = rules or rule_config.DEFAULT
-    return min(DEFAULT_CHARGE_PRICE, active.price_limits["Energy"])
-
-
-def best_schedule(prices, split=None, headroom=None, energy_mw=None, rules=None):
+def best_schedule(prices, energy_mw=None, rules=None):
     """The schedule that would earn the most if `prices` turned out to be the actual prices.
 
-    It solves one linear program over all the periods. With `headroom`, SOC can back all the reserves
-    (battery.reserve_limits). If `energy_mw` is given, the energy is fixed and only the reserves are chosen.
+    It solves one linear program over all the periods, within EMA's limits: energy (charging counts as negative)
+    and reserves within 100 MW, and SOC behind all the reserves (battery.reserve_limits). If `energy_mw` is
+    given, the energy is fixed and only the reserves are chosen.
     """
     active = rules or rule_config.DEFAULT
-    split = active.evaluation_split if split is None else split
-    headroom = active.reserve_headroom if headroom is None else headroom
-
     n = len(prices)
     if n == 0:
         raise ValueError("needs at least one period")
     hours = battery.PERIOD_HOURS
-    charge_eff, discharge_eff = battery.EFFICIENCY_SPLITS[split]
+    charge_eff, discharge_eff = battery.CHARGE_EFFICIENCY, battery.DISCHARGE_EFFICIENCY
     energy_price = prices["energy_price"].to_numpy()
     reserve_prices = [prices[f"{key}_price"].to_numpy() for key in RESERVES.values()]
 
@@ -61,15 +52,14 @@ def best_schedule(prices, split=None, headroom=None, energy_mw=None, rules=None)
     previous = sparse.eye(n, k=-1)  # picks SOC[t-1]; before the first period, SOC is soc_start
     soc_start = np.zeros(n)
     soc_start[0] = battery.SOC_START_MWH
-    # charge + discharge + reserves <= 100 MW, every period
-    constraints = [sparse.hstack([eye, eye, eye, eye, eye, zeros])]
+    # discharge - charge + reserves <= 100 MW, every period (FAQ 11-12)
+    constraints = [sparse.hstack([-eye, eye, eye, eye, eye, zeros])]
     limits = [np.full(n, battery.POWER_MW)]
-    if headroom:
-        # MWh the reserves need - start x SOC[t-1] - end x SOC[t] <= constant, every period
-        for mwh_per_mw, start, end, constant in battery.reserve_limits(split):
-            constraints.append(sparse.hstack([zeros, zeros, *[mwh * eye for mwh in mwh_per_mw],
-                                              -start * previous - end * eye]))
-            limits.append(start * soc_start + constant)
+    # MWh the reserves need - start x SOC[t-1] - end x SOC[t] <= constant, every period
+    for mwh_per_mw, start, end, constant in battery.reserve_limits(active.regulation_room_to_charge):
+        constraints.append(sparse.hstack([zeros, zeros, *[mwh * eye for mwh in mwh_per_mw],
+                                          -start * previous - end * eye]))
+        limits.append(start * soc_start + constant)
     # SOC[t] - SOC[t-1] = 0.5 h x (charge_eff x charge - discharge / discharge_eff)
     soc_balance = sparse.hstack([-hours * charge_eff * eye, hours / discharge_eff * eye,
                                  zeros, zeros, zeros, eye - previous])
@@ -89,9 +79,10 @@ def best_schedule(prices, split=None, headroom=None, energy_mw=None, rules=None)
     x = np.where(np.abs(lp.x) < 1e-9, 0.0, lp.x)
     charge, discharge, *reserves, _ = np.split(x, 6)
     charge, discharge = charge.round(6), discharge.round(6)
-    # When energy prices are far enough below $0, the LP can charge and discharge at once, to waste energy
-    # (without `headroom`, about -12 x the best reserve price). The market doesn't allow that (RC383 3.1.2b),
-    # and the net MW wouldn't match the planned SOC. Every price seen is positive, so just stop.
+    # The LP can charge and discharge at once. That wastes energy, but buys more of it without raising SOC, and
+    # makes room for more reserve (charging counts as negative). It pays only if the energy price is below $0, or
+    # a reserve pays more than energy: no period of Jul-Oct or projected November has either. The market doesn't
+    # allow it (FAQ 12), and the net MW wouldn't match the planned SOC, so just stop.
     if (np.minimum(charge, discharge) > 1e-6).any():
         raise ValueError("the best schedule charges and discharges in the same period")
     schedule = {"energy_mw": discharge - charge if energy_mw is None else np.asarray(energy_mw, dtype=float)}
@@ -101,19 +92,18 @@ def best_schedule(prices, split=None, headroom=None, energy_mw=None, rules=None)
 
 
 def schedule_bids(periods, schedule, rules=None, reserve_decimals=_UNSET):
-    """Bids that always clear, offering each product's MW in `schedule`.
+    """Bids that always clear, offering each product's MW in `schedule`, each in band 1.
 
     Reserve products without a column aren't offered. Reserve MW are rounded down to
     `rules.reserve_decimals` (unless None), which keeps them within the SOC and power limits.
-    Energy discharging uses band 6 under RC383 band numbering, or band 1 when toggled off.
     """
     active = rules or rule_config.DEFAULT
     decimals = active.reserve_decimals if reserve_decimals is _UNSET else reserve_decimals
     energy_mw = schedule["energy_mw"].to_numpy()
     energy_mw = np.where(np.abs(energy_mw) < 1e-9, 0.0, energy_mw)
-    bids = [
-        bid_table(periods, "Energy", 1, always_charge_price(active), np.minimum(energy_mw, 0)),
-        bid_table(periods, "Energy", active.discharge_band(), ALWAYS_CLEAR, np.maximum(energy_mw, 0)),
+    bids = [  # a period either charges or discharges, so it has at most one energy band
+        bid_table(periods, "Energy", 1, ALWAYS_CHARGE, np.minimum(energy_mw, 0)),
+        bid_table(periods, "Energy", 1, ALWAYS_CLEAR, np.maximum(energy_mw, 0)),
     ]
     for product, key in RESERVES.items():
         if f"{key}_mw" in schedule:

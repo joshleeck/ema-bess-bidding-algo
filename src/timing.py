@@ -5,8 +5,7 @@ import pandas as pd
 TZ = "Asia/Singapore"
 PERIOD_LENGTH = pd.Timedelta(minutes=30)
 GATE_CLOSURE = pd.Timedelta(minutes=65)  # bids are final this long before the period starts
-STACK_DELAY = pd.Timedelta(days=28)  # offer stacks become available this many calendar days later
-PUBLICATION_OFFSET = pd.Timedelta(hours=8)  # extra +8 h shift in EMA's assumed_publication_time_sgt column
+STACK_DELAY = pd.Timedelta(days=28)  # an offer stack is published exactly this long after its period starts
 
 
 def to_sgt(times):
