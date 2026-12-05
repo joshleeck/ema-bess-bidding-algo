@@ -1,5 +1,6 @@
 import pandas as pd
 from helpers import periods
+import pytest
 
 from src.data_loading import available_prices, available_stacks, load_forecasts
 
@@ -36,6 +37,74 @@ def test_load_forecasts_combines_files_in_time_order(tmp_path):
     november = write_forecasts(tmp_path / "november.csv", "2026-11-01", {"10:00": 7100.0})
     october = write_forecasts(tmp_path / "october.csv", "2026-10-31", {"10:00": 7000.0})
     assert load_forecasts([november, october])["forecast_load_mw"].tolist() == [7000.0, 7100.0]
+
+
+def write_lead_forecasts(path, leads):
+    period = pd.Timestamp("2026-11-01 12:00", tz="Asia/Singapore")
+    load = {3.0: 800.0, 2.0: 820.0, 1.0: 840.0, 0.5: 860.0}
+    solar = {3.0: 100.0, 2.0: 110.0, 1.0: 120.0, 0.5: 130.0}
+    outage = {3.0: 10.0, 2.0: 20.0, 1.0: 30.0, 0.5: 40.0}
+    pd.DataFrame({
+        "period_sgt": [period] * len(leads),
+        "issue_time_sgt": [period - pd.Timedelta(hours=lead) for lead in leads],
+        "lead_hours": leads,
+        "forecast_load_mw": [load[lead] for lead in leads],
+        "forecast_solar_mw": [solar[lead] for lead in leads],
+        "known_outage_mw_at_issue": [outage[lead] for lead in leads],
+        "synthetic_actual_load_mw": 7400.0,
+    }).to_csv(path, index=False)
+    return path
+
+
+def write_shifted_lead_forecasts(path):
+    periods = pd.date_range("2026-11-01 11:00", periods=3, freq="30min", tz="Asia/Singapore")
+    rows = []
+    for period_number, period in enumerate(periods):
+        for lead in [3.0, 2.0, 1.0, 0.5]:
+            rows.append({
+                "period_sgt": period,
+                "issue_time_sgt": period - pd.Timedelta(hours=lead),
+                "lead_hours": lead,
+                "forecast_load_mw": {3.0: 800.0, 2.0: 820.0, 1.0: 840.0, 0.5: 860.0}[lead]
+                                   + period_number * 100,
+                "forecast_solar_mw": {3.0: 100.0, 2.0: 110.0, 1.0: 120.0, 0.5: 130.0}[lead]
+                                    + period_number * 10,
+                "known_outage_mw_at_issue": {3.0: 10.0, 2.0: 20.0, 1.0: 30.0, 0.5: 40.0}[lead]
+                                            + period_number * 100,
+            })
+    pd.DataFrame(rows).to_csv(path, index=False)
+    return path, periods
+
+
+def test_load_forecasts_averages_requested_leads_for_each_period(tmp_path):
+    path = write_lead_forecasts(tmp_path / "forecasts.csv", [3.0, 2.0, 1.0, 0.5])
+
+    blended = load_forecasts([path], cutoff=pd.Timedelta(0), lead_hours=[3, 2, 1, 0.5])
+    assert blended["forecast_load_mw"].tolist() == [830.0]
+    assert blended["forecast_solar_mw"].tolist() == [115.0]
+    assert blended["issue_time_sgt"].tolist() == [pd.Timestamp("2026-11-01 11:30", tz="Asia/Singapore")]
+    assert blended["known_outage_mw_at_issue"].tolist() == [40.0]
+    assert "synthetic_actual_load_mw" not in blended
+    assert load_forecasts([path])["forecast_load_mw"].tolist() == [820.0]
+
+
+def test_load_forecasts_blend_uses_latest_leads_available_by_gate_closure(tmp_path):
+    path, periods = write_shifted_lead_forecasts(tmp_path / "forecasts.csv")
+
+    blended = load_forecasts([path], lead_hours=[3, 2, 1, 0.5])
+    target = blended.loc[blended["period_sgt"] == periods[2]].iloc[0]
+
+    assert target["forecast_load_mw"] == 955.0
+    assert target["forecast_solar_mw"] == 127.5
+    assert target["issue_time_sgt"] == pd.Timestamp("2026-11-01 10:30", tz="Asia/Singapore")
+    assert target["known_outage_mw_at_issue"] == 40.0
+    assert target["issue_time_sgt"] <= target["period_sgt"] - pd.Timedelta(minutes=65)
+
+
+def test_load_forecasts_requires_each_requested_lead_to_exist(tmp_path):
+    path = write_lead_forecasts(tmp_path / "forecasts.csv", [3.0, 2.0, 1.0])
+    with pytest.raises(ValueError, match="no forecasts found for requested lead_hours"):
+        load_forecasts([path], lead_hours=[3, 2, 1, 0.5])
 
 
 def test_available_stacks_are_those_published_by_gate_closure():

@@ -67,8 +67,8 @@ def available_prices(prices, trading_time):
     return prices.loc[keep].reset_index(drop=True)
 
 
-def load_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS), cutoff=timing.GATE_CLOSURE):
-    """The forecast we may use for each period: the latest one issued by gate closure.
+def load_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS), cutoff=timing.GATE_CLOSURE, lead_hours=None):
+    """Load the latest forecast issued by `cutoff`, or blend available forecasts at selected lead times.
 
     Reads and combines the files in `paths`. The default is all the forecasts, Jul-Nov 2026. November's
     bids need the Jul-Oct ones too, because past shortages set the tight level (tight_level).
@@ -77,15 +77,61 @@ def load_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS), cutoff=timing.GAT
     The training file's actual load and solar are never read, because we don't know them when bidding.
 
     `cutoff` is how long before its period a forecast must be issued; the default is gate closure, for bids.
-    cutoff=pd.Timedelta(0) gives each period's latest forecast, issued 30 minutes before it. That is only for
-    scoring: the market projection (src/projection.py) uses it in place of the actual outcome.
+    With `lead_hours=None`, cutoff=pd.Timedelta(0) gives each period's latest forecast, issued 30 minutes before
+    it. That is only for scoring: the market projection (src/projection.py) uses it in place of the actual outcome.
+
+    When `lead_hours` is provided, averages the load and solar forecasts at those lead times, using the latest
+    forecast for each lead that is available by `cutoff`. The forecast period must be no later than the period
+    being loaded, so shorter-lead forecasts can come from previous periods. With the default cutoff, this makes
+    the blend safe for bidding; with `cutoff=pd.Timedelta(0)`, it blends same-period forecasts for offline
+    scoring. Periods with no available forecast for a requested lead use the remaining available leads. The issue
+    time and known outage are taken from the latest of the forecasts used.
     """
     times = ["period_sgt", "issue_time_sgt"]
     values = ["forecast_load_mw", "forecast_solar_mw", "known_outage_mw_at_issue"]
-    forecasts = read_csvs(paths, times, usecols=times + values)
-    in_time = forecasts["issue_time_sgt"] <= forecasts["period_sgt"] - cutoff
-    latest = forecasts[in_time].sort_values(times).drop_duplicates("period_sgt", keep="last")
-    return latest[times + values].reset_index(drop=True)
+    if lead_hours is None:
+        forecasts = read_csvs(paths, times, usecols=times + values)
+        in_time = forecasts["issue_time_sgt"] <= forecasts["period_sgt"] - cutoff
+        latest = forecasts[in_time].sort_values(times).drop_duplicates("period_sgt", keep="last")
+        return latest[times + values].reset_index(drop=True)
+
+    try:
+        lead_hours = tuple(float(lead) for lead in lead_hours)
+    except TypeError:
+        lead_hours = (float(lead_hours),)
+    if not lead_hours or len(set(lead_hours)) != len(lead_hours) or any(lead <= 0 for lead in lead_hours):
+        raise ValueError("lead_hours must contain unique positive lead times")
+
+    forecasts = read_csvs(paths, times, usecols=times + ["lead_hours"] + values)
+    forecasts["lead_hours"] = pd.to_numeric(forecasts["lead_hours"], errors="raise")
+    selected = forecasts[forecasts["lead_hours"].isin(lead_hours)]
+    if selected.duplicated(["period_sgt", "lead_hours"]).any():
+        raise ValueError("multiple forecasts found for a period and lead_hours")
+    missing_leads = set(lead_hours) - set(selected["lead_hours"])
+    if missing_leads:
+        raise ValueError(f"no forecasts found for requested lead_hours: {sorted(missing_leads)}")
+
+    periods = pd.DataFrame({"period_sgt": forecasts["period_sgt"].drop_duplicates().sort_values()})
+    matches = []
+    for order, lead in enumerate(lead_hours):
+        candidates = selected[selected["lead_hours"] == lead].copy()
+        eligible_by_issue = candidates["issue_time_sgt"] + cutoff
+        candidates["available_at"] = candidates["period_sgt"].where(
+            candidates["period_sgt"] >= eligible_by_issue, eligible_by_issue)
+        candidates["lead_order"] = order
+        candidates = candidates.rename(columns={"period_sgt": "forecast_period_sgt"})
+        candidates = candidates.sort_values(["available_at", "forecast_period_sgt", "issue_time_sgt"])
+        matches.append(pd.merge_asof(periods, candidates, left_on="period_sgt", right_on="available_at",
+                                     direction="backward"))
+
+    selected_for_periods = pd.concat(matches, ignore_index=True)
+    averages = selected_for_periods.groupby("period_sgt")[values[:2]].mean()
+    latest = (selected_for_periods.dropna(subset=["issue_time_sgt"])
+              .sort_values(["period_sgt", "issue_time_sgt", "lead_order"])
+              .drop_duplicates("period_sgt", keep="last")
+              .set_index("period_sgt")[times[1:] + values[2:]])
+    combined = averages.join(latest).reset_index()
+    return combined[times + values].sort_values("period_sgt").reset_index(drop=True)
 
 
 def forecast_net_demand(forecasts):
