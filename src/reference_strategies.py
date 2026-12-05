@@ -1,8 +1,8 @@
 """Simple reference strategies for backtests. They size the opportunity; none is meant for submission.
 
-A strategy is a function strategy(history, periods) -> bid table. `history` holds the prices known
-before the bid window, and `periods` the start times of the periods to bid for. Any settings come
-after those two arguments; fix them with functools.partial.
+A strategy is a function strategy(history, periods) -> bid table. `history` holds the prices published
+by gate closure for the bid window's first period (available_prices), and `periods` the start times of
+the periods to bid for. Any settings come after those two arguments; fix them with functools.partial.
 
 perfect_foresight is not a strategy: it reads the prices it is scored on, to give an upper bound.
 """

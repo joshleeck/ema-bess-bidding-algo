@@ -1,6 +1,7 @@
 import pandas as pd
+from helpers import periods
 
-from src.data_loading import available_stacks, load_forecasts
+from src.data_loading import available_prices, available_stacks, load_forecasts
 
 
 def write_forecasts(path, date, load_mw):
@@ -46,3 +47,10 @@ def test_available_stacks_are_those_published_by_gate_closure():
         "mw": [10.0, 20.0, 30.0, 40.0],
     })
     assert available_stacks(stacks, "2026-11-30 12:00")["mw"].tolist() == [10.0, 20.0]
+
+
+def test_available_prices_are_those_published_by_gate_closure():
+    # A period's prices are out when it ends. Bids for 02:00 are final at 00:55 (gate closure), so they can use
+    # the 00:00 price (out at 00:30), but not 00:30's (out at 01:00).
+    prices = pd.DataFrame({"period_sgt": periods(4), "energy_price": [10.0, 20.0, 30.0, 40.0]})
+    assert available_prices(prices, "2026-11-01 02:00")["energy_price"].tolist() == [10.0]

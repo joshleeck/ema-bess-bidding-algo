@@ -55,6 +55,18 @@ def load_prices():
     return prices.sort_values("period_sgt").reset_index(drop=True)
 
 
+def available_prices(prices, trading_time):
+    """Return only the rows of `prices` (load_prices) published by gate closure for the period starting at
+    `trading_time` (FAQ 17).
+
+    EMA doesn't say when a period's prices are published. We take it to be when the period ends. So bids for
+    1 Nov 00:00, final at 31 Oct 22:55, see prices up to the 31 Oct 22:00 period, which ends at 22:30.
+    """
+    published = timing.to_sgt(prices["period_sgt"]) + timing.PERIOD_LENGTH
+    keep = published <= timing.to_sgt([trading_time])[0] - timing.GATE_CLOSURE
+    return prices.loc[keep].reset_index(drop=True)
+
+
 def load_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS), cutoff=timing.GATE_CLOSURE):
     """The forecast we may use for each period: the latest one issued by gate closure.
 

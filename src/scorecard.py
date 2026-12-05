@@ -11,8 +11,9 @@ from src.backtest import backtest, compare, evaluate, split_window
 from src.clearing import clear_market
 from src.reference_strategies import all_in, perfect_foresight
 
-# Each test scores a strategy's bids over a window, after it has seen the prices before the window, the way EMA
-# scores them: by clearing the market again with our bids in it (FAQ 3), within EMA's limits.
+# Each test scores a strategy's bids over a window, after it has seen the prices published by gate closure for the
+# window's first period (FAQ 17), the way EMA scores them: by clearing the market again with our bids in it (FAQ 3),
+# within EMA's limits.
 # - 1 Sep - 3 Oct: strategies see Jul-Aug. The window ends on 3 Oct, the last day of the training offer stacks:
 #   the later ones, in EMA's test file, are kept for November.
 # - November, the month EMA scores: strategies see Jul-Oct. EMA keeps November's outcomes, so its market is
@@ -27,8 +28,9 @@ def scorecard(strategies, prices, stacks, tests=TESTS):
     """Total revenue ($) of each strategy in each of `tests`, with two reference rows for scale.
 
     `strategies` is {name: strategy}, each with its own settings (functools.partial). `prices` and `stacks` are
-    EMA's, with November's market projected (project_market()). In each test, a strategy sees the prices before
-    the window, and its bids are scored over the window by clearing the market again with them, from `stacks`.
+    EMA's, with November's market projected (project_market()). In each test, a strategy sees the prices published
+    by gate closure for the window's first period (split_window), and its bids are scored over the window by
+    clearing the market again with them, from `stacks`.
     The tests cover different days: compare strategies within a column.
     The reference rows are all regulation (100 MW at $0.00), and perfect foresight, which plans with the
     window's prices. It isn't an upper bound here: its bids move the prices it planned with.

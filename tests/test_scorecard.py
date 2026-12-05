@@ -8,7 +8,7 @@ from src.scorecard import scorecard
 
 
 def test_scorecard_scores_each_strategy_in_each_test():
-    # Six periods: two to learn from, then two re-cleared. A later window (as November comes after Sep-Oct)
+    # Six periods: two before the window (for the plants' ramp limits), then two re-cleared. A later window (as November comes after Sep-Oct)
     # re-clears the last three.
     # The contingency price was $30. Cleared again, plant A sets it at $10: we offer 100 of the 200 MW needed.
     offers = offers_table(("A", "Energy", 50.0, 1000.0, 5000.0),
