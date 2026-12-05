@@ -133,6 +133,18 @@ def test_a_window_without_prices_is_refused():
         backtest(partial(all_in, product="Regulation"), prices, "2026-12-01", "2027-01-01")
 
 
+def test_a_strategy_sees_only_the_prices_published_by_gate_closure():
+    # FAQ 17: bids for 02:00 are final at 00:55, when only the 00:00 price is out (at 00:30, when its period ends)
+    seen = []
+
+    def strategy(history, periods):
+        seen.extend(history["period_sgt"])
+        return no_bids(periods)
+
+    backtest(strategy, prices_table(energy=[100.0] * 5), "2026-11-01 02:00", "2026-11-01 02:30")
+    assert seen == [pd.Timestamp("2026-11-01 00:00", tz="Asia/Singapore")]
+
+
 def test_perfect_foresight_charges_just_enough_to_discharge_at_full_power():
     # Prices $100 then $500. Discharging 100 MW for 0.5 h takes 50 / 0.922 = 54.23 MWh from the battery.
     # SOC starts at 50 MWh, 45 of it usable, so it first charges 9.23 MWh: 9.23 / (0.5 h x 0.922) = 20.03 MW.
