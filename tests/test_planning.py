@@ -42,6 +42,18 @@ def test_reserves_can_be_planned_around_given_energy():
     assert plan["contingency_mw"] == pytest.approx(0.0)
 
 
+def test_best_schedule_uses_current_soc_for_reserve_backing():
+    prices = prices_table(energy=[500.0], contingency=12.0, regulation=16.0)
+    plan = best_schedule(prices, energy_mw=[0.0], initial_soc=20.0).iloc[0]
+    assert plan["regulation_mw"] == pytest.approx(15 * EVEN / 0.5)
+
+
+def test_best_schedule_can_hold_a_terminal_soc_target():
+    plan = best_schedule(prices_table(energy=[100.0]), initial_soc=20.0, terminal_soc=30.0)
+    expected_energy = (20.0 - 30.0) / (EVEN * 0.5)
+    assert plan["energy_mw"].iloc[0] == pytest.approx(expected_energy)
+
+
 def test_charging_backs_no_reserves_in_the_same_period():
     # Our reading of FAQ 8: charging isn't counted, so SOC at the start must back the reserves too. Selling
     # 82.98 MW empties the battery to 5 MWh, so it can't hold primary while charging 20 MW next. The period

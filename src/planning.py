@@ -28,14 +28,20 @@ ALWAYS_CHARGE, ALWAYS_CLEAR = MAX_PRICE, MIN_PRICE
 _UNSET = object()
 
 
-def best_schedule(prices, energy_mw=None, rules=None):
+def best_schedule(prices, energy_mw=None, rules=None, initial_soc=None, terminal_soc=None):
     """The schedule that would earn the most if `prices` turned out to be the actual prices.
 
     It solves one linear program over all the periods, within EMA's limits: energy (charging counts as negative)
     and reserves within 100 MW, and SOC behind all the reserves (battery.reserve_limits). If `energy_mw` is
-    given, the energy is fixed and only the reserves are chosen.
+    given, the energy is fixed and only the reserves are chosen. `initial_soc` overrides the starting SOC, and
+    `terminal_soc` fixes the SOC at the end of the schedule when supplied.
     """
     active = rules or rule_config.DEFAULT
+    initial_soc = battery.SOC_START_MWH if initial_soc is None else initial_soc
+    if not battery.SOC_MIN_MWH <= initial_soc <= battery.SOC_MAX_MWH:
+        raise ValueError(f"initial_soc must be between {battery.SOC_MIN_MWH} and {battery.SOC_MAX_MWH} MWh")
+    if terminal_soc is not None and not battery.SOC_MIN_MWH <= terminal_soc <= battery.SOC_MAX_MWH:
+        raise ValueError(f"terminal_soc must be between {battery.SOC_MIN_MWH} and {battery.SOC_MAX_MWH} MWh")
     n = len(prices)
     if n == 0:
         raise ValueError("needs at least one period")
@@ -51,7 +57,7 @@ def best_schedule(prices, energy_mw=None, rules=None):
     eye, zeros = sparse.identity(n), sparse.csr_matrix((n, n))
     previous = sparse.eye(n, k=-1)  # picks SOC[t-1]; before the first period, SOC is soc_start
     soc_start = np.zeros(n)
-    soc_start[0] = battery.SOC_START_MWH
+    soc_start[0] = initial_soc
     # discharge - charge + reserves <= 100 MW, every period (FAQ 11-12)
     constraints = [sparse.hstack([-eye, eye, eye, eye, eye, zeros])]
     limits = [np.full(n, battery.POWER_MW)]
@@ -64,6 +70,8 @@ def best_schedule(prices, energy_mw=None, rules=None):
     soc_balance = sparse.hstack([-hours * charge_eff * eye, hours / discharge_eff * eye,
                                  zeros, zeros, zeros, eye - previous])
     bounds = [(0, battery.POWER_MW)] * (5 * n) + [(battery.SOC_MIN_MWH, battery.SOC_MAX_MWH)] * n
+    if terminal_soc is not None:
+        bounds[-1] = (terminal_soc, terminal_soc)
     if energy_mw is not None:  # each charge and discharge can only be what's given
         given = np.concatenate([-np.minimum(energy_mw, 0), np.maximum(energy_mw, 0)])
         bounds[:2 * n] = zip(given, given)
