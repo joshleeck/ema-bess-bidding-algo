@@ -3,8 +3,8 @@ import pandas as pd
 import pytest
 from helpers import periods, prices_table
 
-from src.projection import (MARKUPS, markup, outage_mw, plant_offers, plants_available, project_market,
-                            project_stacks, project_system)
+from src.projection import (MARKUPS, markup, plant_offers, plants_available, project_market, project_stacks,
+                            project_system)
 
 
 def forecasts_table(times, net_demand_mw, out_mw=0.0):
@@ -40,15 +40,6 @@ def test_project_system_raises_contingency_for_36_hours_every_19_days():
     assert system["contingency_requirement_mw"].tolist() == [480, 550, 550, 480, 550, 550, 480]
     assert (system["primary_requirement_mw"] == 110).all() and (system["regulation_requirement_mw"] == 105).all()
     assert (system["net_demand_mw"] == 7000.0).all()  # forecast load - solar
-
-
-def test_outage_mw_is_that_of_the_latest_forecast_issued_by_the_start_of_the_period():
-    # Each period's forecast is issued 30 minutes before it, with the MW out at that time
-    times = periods(3)
-    forecasts = forecasts_table(times, [7000.0] * 3, out_mw=[0.0, 50.0, 80.0])
-    assert outage_mw(forecasts, times).tolist() == [50.0, 80.0, 80.0]  # the last: issued 30 min before
-    with pytest.raises(ValueError, match="no forecast issued"):
-        outage_mw(forecasts, [times[0] - pd.Timedelta(hours=1)])
 
 
 def test_plant_offers_takes_off_the_markup():
