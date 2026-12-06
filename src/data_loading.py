@@ -6,6 +6,7 @@ Setup). So the paths below are EMA's own folder and file names, spaces and brack
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from src import timing
@@ -76,7 +77,8 @@ def load_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS), cutoff=timing.GAT
     forecast_solar_mw and known_outage_mw_at_issue (capacity known to be out when it was issued).
     The training file's actual load and solar are never read, because we don't know them when bidding.
 
-    `cutoff` is how long before its period a forecast must be issued; the default is gate closure, for bids.
+    `cutoff` is how long before its period a forecast must be issued; the default is gate closure, so bids may
+    use the result (ours use bid_forecasts).
     With `lead_hours=None`, cutoff=pd.Timedelta(0) gives each period's latest forecast, issued 30 minutes before
     it. That is only for scoring: the market projection (src/projection.py) uses it in place of the actual outcome.
 
@@ -134,13 +136,54 @@ def load_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS), cutoff=timing.GAT
     return combined[times + values].sort_values("period_sgt").reset_index(drop=True)
 
 
-def forecast_net_demand(forecasts):
-    """Forecast net demand, load - solar (MW), in each period of `forecasts` (load_forecasts()).
+# The forecasts our bids use (bid_forecasts): for each period, its own forecasts made 2 and 3 hours ahead, both out
+# by its gate closure, averaged (notebook 10).
+BID_LEADS = (2.0, 3.0)
 
+
+def bid_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS)):
+    """The forecasts our bids use: load_forecasts() averaged over BID_LEADS, all out by gate closure.
+
+    Their errors partly cancel, and the MW out comes from the newer, the 2 h one. The newest forecast out by gate
+    closure, the previous period's 1 h one, is left out: where a 550 MW event starts or ends, it is on the other
+    side of the load's step, and misses by about 200 MW (notebook 10, section 3).
+    """
+    return load_forecasts(paths, lead_hours=BID_LEADS)
+
+
+# EMA's solar is the same half-sine every day: 0 at 06:00, SOLAR_PEAK_MW at 12:00 and 0 again at 18:00, times
+# noise of about +-15 % in each period. Its solar forecasts are that sine plus noise of their own, so they add
+# nothing to it (notebook 10). Fitted on Jul-Aug.
+SOLAR_PEAK_MW = 698.0
+
+
+def solar_shape_mw(periods):
+    """The solar we expect (MW) in each of `periods`: SOLAR_PEAK_MW * sin(pi * (h - 6) / 12), where h is the
+    hour the period starts, between 06:00 and 18:00, and 0 at night. Returns a Series indexed by period_sgt."""
+    times = timing.to_sgt(periods).rename("period_sgt")
+    hours = times.hour + times.minute / 60
+    sine = np.sin(np.pi * (hours - 6) / 12)
+    return pd.Series(np.where((hours > 6) & (hours < 18), SOLAR_PEAK_MW * sine, 0.0), index=times, name="solar_mw")
+
+
+def forecast_net_demand(forecasts):
+    """EMA's forecast of net demand, load - solar (MW), in each period of `forecasts` (load_forecasts()).
+
+    The plants' offers follow it (project_stacks in src/projection.py). Bids use expected_net_demand.
     Returns a Series indexed by period_sgt.
     """
     forecasts = forecasts.set_index("period_sgt")
     return forecasts["forecast_load_mw"] - forecasts["forecast_solar_mw"]
+
+
+def expected_net_demand(forecasts):
+    """Our forecast of net demand (MW) in each period of `forecasts` (load_forecasts()): EMA's load forecast, less
+    the solar we expect (solar_shape_mw) in place of EMA's solar forecast, which only adds noise to it.
+
+    Bids and the projected market use it. Returns a Series indexed by period_sgt.
+    """
+    load = forecasts.set_index("period_sgt")["forecast_load_mw"]
+    return load - solar_shape_mw(load.index)
 
 
 def load_stacks(paths=(TRAINING_STACKS_PART_1, TRAINING_STACKS_PART_2)):

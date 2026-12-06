@@ -3,8 +3,9 @@ import pandas as pd
 import pytest
 from helpers import periods, prices_table
 
-from src.projection import (MARKUPS, markup, outage_mw, plant_offers, plants_available, project_market,
-                            project_stacks, project_system)
+from src.data_loading import SOLAR_PEAK_MW
+from src.projection import (MARKUPS, markup, plant_offers, plants_available, project_market, project_stacks,
+                            project_system)
 
 
 def forecasts_table(times, net_demand_mw, out_mw=0.0):
@@ -39,16 +40,13 @@ def test_project_system_raises_contingency_for_36_hours_every_19_days():
     system = project_system(forecasts_table(times, [7000.0] * 7))
     assert system["contingency_requirement_mw"].tolist() == [480, 550, 550, 480, 550, 550, 480]
     assert (system["primary_requirement_mw"] == 110).all() and (system["regulation_requirement_mw"] == 105).all()
-    assert (system["net_demand_mw"] == 7000.0).all()  # forecast load - solar
 
 
-def test_outage_mw_is_that_of_the_latest_forecast_issued_by_the_start_of_the_period():
-    # Each period's forecast is issued 30 minutes before it, with the MW out at that time
-    times = periods(3)
-    forecasts = forecasts_table(times, [7000.0] * 3, out_mw=[0.0, 50.0, 80.0])
-    assert outage_mw(forecasts, times).tolist() == [50.0, 80.0, 80.0]  # the last: issued 30 min before
-    with pytest.raises(ValueError, match="no forecast issued"):
-        outage_mw(forecasts, [times[0] - pd.Timedelta(hours=1)])
+def test_project_system_takes_the_load_forecast_less_the_solar_we_expect():
+    # EMA's forecasts: load 7,100 MW and solar 100 MW. We expect no solar at 00:00, and the sine's peak at 12:00.
+    times = pd.DatetimeIndex(["2026-11-02 00:00", "2026-11-02 12:00"], tz="Asia/Singapore")
+    system = project_system(forecasts_table(times, [7000.0, 7000.0]))
+    assert system["net_demand_mw"].tolist() == [7100.0, 7100.0 - SOLAR_PEAK_MW]
 
 
 def test_plant_offers_takes_off_the_markup():
@@ -129,7 +127,9 @@ def test_project_market_adds_the_projected_periods_with_their_prices_without_us(
     stacks = pd.concat([stacks_table(times[:2], {"A": 2000.0}, [0.225, 0.225], own_price=50.0),
                         stacks_table(times[:2], {"B": 2000.0}, [0.225, 0.225], own_price=80.0)],
                        ignore_index=True)
-    forecasts = forecasts_table(times, [900.0] * 4)
+    # Forecast load 900 MW and solar 100 MW. We expect no solar at night, so net demand is 900 MW. EMA's own
+    # forecast, 800 MW, sets the offers' markup, which is flat at this utilisation.
+    forecasts = forecasts_table(times, [800.0] * 4)
     # Net demand was 0 MW in EMA's periods, so no plant was running when the projection starts
     prices = prices_table(energy=[0.0, 0.0]).assign(net_demand_mw=0.0, primary_requirement_mw=110.0,
                                                     contingency_requirement_mw=550.0,
@@ -141,7 +141,7 @@ def test_project_market_adds_the_projected_periods_with_their_prices_without_us(
     projected_offers = project_stacks(stacks, forecasts)
     pd.testing.assert_frame_equal(offers, pd.concat([stacks, projected_offers], ignore_index=True))
     projected = market.iloc[2:]
-    assert projected["net_demand_mw"].tolist() == [900.0, 900.0]  # forecast load - solar
+    assert projected["net_demand_mw"].tolist() == [900.0, 900.0]  # the load forecast, less no solar at night
     assert projected["contingency_requirement_mw"].tolist() == [550.0, 550.0]  # the event from 31 Oct 00:00
     # Each band offers 500 MW. From 0 MW, each plant can rise to 42 % of its MW (840 MW), so B's band 1 ($80 plus
     # noise) sets the first price. Then A runs 900 MW: all of its band 1 (own price plus noise), and part of its

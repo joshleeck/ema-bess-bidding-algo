@@ -3,6 +3,7 @@
 import matplotlib.pyplot as plt
 
 from src.data_loading import load_stacks
+from src.outages import plant_periods
 
 # one colour per strategy, the same in every chart
 OURS, PERFECT, GREY = "#257de0", "#f47230", "#666666"
@@ -32,7 +33,7 @@ def plot_available_mw(stacks=None, ax=None):
     if ax is None:
         _, ax = plt.subplots(figsize=(12, 5))
 
-    capacity = stacks.groupby(["facility_id", "period_sgt"], as_index=False, sort=True)["available_mw"].first()
+    capacity = plant_periods(stacks)
     for facility_id, rows in capacity.groupby("facility_id", sort=True):
         ax.plot(rows["period_sgt"], rows["available_mw"], label=str(facility_id))
 

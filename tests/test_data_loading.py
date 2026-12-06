@@ -2,7 +2,8 @@ import pandas as pd
 from helpers import periods
 import pytest
 
-from src.data_loading import available_prices, available_stacks, load_forecasts
+from src.data_loading import (SOLAR_PEAK_MW, available_prices, available_stacks, bid_forecasts,
+                              expected_net_demand, forecast_net_demand, load_forecasts, solar_shape_mw)
 
 
 def write_forecasts(path, date, load_mw):
@@ -123,3 +124,29 @@ def test_available_prices_are_those_published_by_gate_closure():
     # the 00:00 price (out at 00:30), but not 00:30's (out at 01:00).
     prices = pd.DataFrame({"period_sgt": periods(4), "energy_price": [10.0, 20.0, 30.0, 40.0]})
     assert available_prices(prices, "2026-11-01 02:00")["energy_price"].tolist() == [10.0]
+
+
+def test_bid_forecasts_average_the_periods_own_2_and_3_hour_forecasts(tmp_path):
+    # For 12:00 (gate closure 10:55): its own 3 h and 2 h forecasts (1,000 and 1,020 MW). 11:30's 1 h forecast
+    # (940 MW, issued at 10:30) is out by then too, but it's for another period, so it's left out.
+    path, times = write_shifted_lead_forecasts(tmp_path / "forecasts.csv")
+    target = bid_forecasts([path]).set_index("period_sgt").loc[times[2]]
+    assert target["forecast_load_mw"] == pytest.approx((1000.0 + 1020.0) / 2)
+    assert target["issue_time_sgt"] == pd.Timestamp("2026-11-01 10:00", tz="Asia/Singapore")
+    assert target["known_outage_mw_at_issue"] == 220.0  # that of the newer forecast, the 2 h one
+
+
+def test_solar_shape_is_a_half_sine_from_06_00_to_18_00():
+    times = pd.DatetimeIndex(["2026-11-01 05:30", "2026-11-01 06:00", "2026-11-01 09:00", "2026-11-01 12:00",
+                              "2026-11-01 18:00", "2026-11-01 23:30"], tz="Asia/Singapore")
+    shape = solar_shape_mw(times)
+    # at 09:00, a quarter of the way through the 12 hours of sun: sin(45 degrees) of the peak
+    assert shape.tolist() == pytest.approx([0.0, 0.0, SOLAR_PEAK_MW * 2 ** -0.5, SOLAR_PEAK_MW, 0.0, 0.0])
+    assert shape.index.equals(times)
+
+
+def test_expected_net_demand_uses_the_solar_shape_not_the_solar_forecast():
+    times = pd.DatetimeIndex(["2026-11-01 00:00", "2026-11-01 12:00"], tz="Asia/Singapore")
+    forecasts = pd.DataFrame({"period_sgt": times, "forecast_load_mw": 7000.0, "forecast_solar_mw": [40.0, 500.0]})
+    assert expected_net_demand(forecasts).tolist() == [7000.0, 7000.0 - SOLAR_PEAK_MW]
+    assert forecast_net_demand(forecasts).tolist() == [6960.0, 6500.0]  # EMA's own forecast, for the offers

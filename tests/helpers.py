@@ -3,6 +3,14 @@
 import pandas as pd
 
 from src import timing
+from src.outages import PeriodicOutageRule, scheduled_events
+
+# Three 500 MW plants. Every 6 hours from 1 Jul, one is out on a forced outage from 02:00 to 03:00, and the next
+# one on a planned outage from 04:00 to 05:00.
+PLANTS = {"SYN_CCGT_001": 500.0, "SYN_CCGT_002": 500.0, "SYN_CCGT_003": 500.0}
+OUTAGE_RULES = tuple(PeriodicOutageRule(kind, pd.Timestamp(start, tz=timing.TZ), pd.Timedelta(hours=6),
+                                        pd.Timedelta(hours=1), tuple(PLANTS), (offset,), 1)
+                     for kind, start, offset in [("forced", "2026-07-01 02:00", 0), ("planned", "2026-07-01 04:00", 1)])
 
 
 def periods(n):
@@ -36,3 +44,17 @@ def prices_table(energy, primary=0.0, contingency=0.0, regulation=0.0):
         "contingency_price": contingency,
         "regulation_price": regulation,
     })
+
+
+def outage_stacks(times, capacities, rules):
+    """Offer stacks for `times`: one energy band per plant ({facility_id: MW}), offering all its capacity, except
+    while one of `rules` (PeriodicOutageRule) takes it out."""
+    stacks = pd.DataFrame([(time, plant, "Energy", 1, 50.0, mw, mw, "none")
+                           for time in times for plant, mw in capacities.items()],
+                          columns=["period_sgt", "facility_id", "product", "band", "price", "mw", "available_mw",
+                                   "outage_status"])
+    for _, event in scheduled_events(rules, times[0], times[-1] + timing.PERIOD_LENGTH).iterrows():
+        out = stacks["period_sgt"].between(event["start"], event["end"], inclusive="left")
+        out &= stacks["facility_id"].isin(event["facilities"])
+        stacks.loc[out, ["mw", "available_mw", "outage_status"]] = [0.0, 0.0, event["kind"]]
+    return stacks
