@@ -59,6 +59,7 @@ Items marked *(planned)* don't exist yet.
 │   ├── 07_scarcity_signals_and_bidding_backtest.ipynb  # scarcity signals and gate-closure backtest
 │   ├── 08_augmenting_average_day_strategy.ipynb  # better price expectations and SOC use for the average-day plan
 │   ├── 09_outage_generator.ipynb        # reverse-engineering and projecting the outage generator
+│   ├── 10_forecasting_net_demand.ipynb  # EMA's net demand generator, and the best forecast bids can make of it
 │   └── strategies/                      # one notebook per strategy we try: write-up, results, learnings
 │       ├── README.md                    # how strategies are compared, all their results, ideas to try next
 │       ├── 01_average_day.ipynb         # average-day plan, and don't charge when tight (was notebook 04)
