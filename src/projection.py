@@ -9,11 +9,12 @@ inputs. EMA's synthetic data follows simple rules for each of them (notebook 06)
 2. Each plant's available MW (plants_available). The forecasts give the total MW out in every period
    (known_outage_mw in src/outages.py). Which plants are out is guessed.
 3. Net demand (project_system): each period's latest forecast, issued 30 minutes before it.
-4. The reserve requirements (project_system): fixed, except that contingency rises every 19 days.
+4. The reserve requirements (reserve_requirements): fixed, except that contingency rises every 19 days.
 project_market() puts them together, and clears the projected market without our bids for its prices.
 
 This is for scoring only: it uses forecasts issued after gate closure in place of the actual outcome, so bids
-must never use it.
+must never use it. The one exception is reserve_requirements, which needs only the time: the requirements
+follow a clock that Jul-Aug already shows, so bids may use it (price_for_shortages in src/bidding.py).
 """
 
 import itertools
@@ -82,11 +83,18 @@ def project_system(forecasts):
     in for the actual one. There are no prices, so score bids by clearing the market with them (clear_market).
     """
     system = forecast_net_demand(forecasts).rename("net_demand_mw").reset_index()
-    for product, mw in REQUIREMENTS.items():
-        system[f"{PRODUCTS[product]}_requirement_mw"] = mw
-    event = (system["period_sgt"] - FIRST_EVENT) % EVENT_EVERY < EVENT_LENGTH
-    system.loc[event, "contingency_requirement_mw"] = EVENT_CONTINGENCY
-    return system
+    return system.join(reserve_requirements(system["period_sgt"]).reset_index(drop=True))
+
+
+def reserve_requirements(periods):
+    """The reserve requirements (MW) in each of `periods`, in load_prices()' columns: REQUIREMENTS, except that
+    contingency is EVENT_CONTINGENCY for EVENT_LENGTH every EVENT_EVERY. Returns a table indexed by period_sgt."""
+    times = timing.to_sgt(periods).rename("period_sgt")
+    requirements = pd.DataFrame({f"{PRODUCTS[product]}_requirement_mw": mw for product, mw in REQUIREMENTS.items()},
+                                index=times)
+    event = (times - FIRST_EVENT) % EVENT_EVERY < EVENT_LENGTH
+    requirements.loc[event, "contingency_requirement_mw"] = EVENT_CONTINGENCY
+    return requirements
 
 
 def project_stacks(stacks, forecasts, seed=0, noise_sd=NOISE_SD):

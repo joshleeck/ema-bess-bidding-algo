@@ -1,17 +1,29 @@
-"""Our bidding strategy: plan for an average day, and don't charge when the market looks tight.
+"""Our bidding strategies: plan for an average day (average_day_plan), and price its reserves for shortages where
+the market may run short (price_for_shortages).
 
-Like the reference strategies, it is a function strategy(history, periods) -> bid table, with its
-settings fixed by functools.partial. Its bids always clear, so we know what the battery will do, and its
-SOC, without seeing any outcome.
+Like the reference strategies, each is a function strategy(history, periods) -> bid table, with its settings
+fixed by functools.partial. Their energy bids always clear, so we know what the battery will do, and its SOC,
+without seeing any outcome.
 """
 
 import numpy as np
+import pandas as pd
 
 from src import battery, timing
 from src import rules as rule_config
-from src.bids import PRODUCTS
+from src.bids import PRODUCTS, RESERVES
+from src.clearing import SHORTFALL_PENALTIES
 from src.data_loading import forecast_net_demand
+from src.outages import project_outage_mw, published_schedule
 from src.planning import best_schedule, schedule_bids
+from src.projection import reserve_requirements
+
+# price_for_shortages: a period may run short if its projected margin is under this (MW). Chosen on Jul-Aug, where
+# 4 of the 20 periods projected under 150 MW ran short, and none of the 27 projected at 150-250 MW did
+# (notebook strategies/02, section 2).
+MAY_RUN_SHORT_MW = 150.0
+# There, the reserves are offered just under the lowest shortfall price, primary's $750, instead of at $0.00.
+SHORTAGE_OFFER_PRICE = SHORTFALL_PENALTIES["Primary Reserve"] - 0.01
 
 
 def average_day_plan(history, periods, forecasts=None, rules=None):
@@ -70,3 +82,43 @@ def tight_level(history, tightness):
     """
     shortages = history.loc[is_shortage(history), "period_sgt"]
     return tightness.loc[shortages].min()
+
+
+def projected_margin_mw(forecasts, periods, capacities, outage_rules):
+    """The capacity margin (MW) each of `periods` is projected to have, from what is published by its gate closure:
+    the plants' capacity, less forecast net demand, the MW projected to be out and the reserve requirements.
+    Below 0, the market runs short.
+
+    `forecasts` is load_forecasts(): each period's latest forecast, issued by gate closure, gives its net demand,
+    and the MW out it shows adds any derating to the outage schedule (project_outage_mw). `capacities` and
+    `outage_rules` are the plants' capacities and the outage schedule (published_schedule in src/outages.py).
+    The requirements follow their clock (reserve_requirements in src/projection.py).
+    Returns a Series indexed by period_sgt.
+    """
+    times = timing.to_sgt(periods)
+    net_demand = forecast_net_demand(forecasts).loc[times].to_numpy()
+    out_mw = project_outage_mw(times, capacities, outage_rules, forecasts=forecasts).to_numpy()
+    requirements = reserve_requirements(times).sum(axis=1).to_numpy()
+    return pd.Series(capacities.sum() - net_demand - out_mw - requirements, index=times, name="margin_mw")
+
+
+def price_for_shortages(history, periods, forecasts, stacks, base=average_day_plan, below_mw=MAY_RUN_SHORT_MW):
+    """Bid as `base` does, but where the market may run short, offer the reserves just under the shortfall price.
+
+    1. Project each period's capacity margin (projected_margin_mw), with the outage schedule fitted on the
+       offer `stacks` published by gate closure for the first period (published_schedule).
+    2. A period may run short if its margin is under `below_mw`. There, `base`'s reserves are offered at
+       SHORTAGE_OFFER_PRICE ($749.99) instead of $0.00. If the market runs short by less than they would cover,
+       they clear on the MW short, at about $750, instead of ending the shortage. If it runs shorter, they all
+       clear, as at $0.00. If it doesn't run short, they don't clear.
+    The energy bids are `base`'s, so the SOC is too. `forecasts` is load_forecasts(), and `stacks` is all EMA's
+    offer stacks (load_stacks(ALL_STACKS)), of which only those published by the first gate closure are used.
+    """
+    times = timing.to_sgt(periods)
+    timing.check_increasing(times)
+    capacities, outage_rules = published_schedule(stacks, times[0])
+    margin = projected_margin_mw(forecasts, times, capacities, outage_rules)
+    bids = base(history, periods)
+    priced = bids["period_sgt"].isin(margin.index[margin < below_mw]) & bids["product"].isin(list(RESERVES))
+    bids.loc[priced, "price"] = SHORTAGE_OFFER_PRICE
+    return bids

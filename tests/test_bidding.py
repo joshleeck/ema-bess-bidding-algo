@@ -2,10 +2,11 @@ from functools import partial
 
 import pandas as pd
 import pytest
-from helpers import periods, prices_table
+from helpers import OUTAGE_RULES, PLANTS, outage_stacks, periods, prices_table
 
-from src.bidding import average_day_plan, average_day_prices, tightness_mw
-from src.bids import PRODUCTS, validate_bids
+from src import timing
+from src.bidding import average_day_plan, average_day_prices, price_for_shortages, projected_margin_mw, tightness_mw
+from src.bids import PRODUCTS, bid_table, validate_bids
 from src.reference_strategies import all_in, threshold_arbitrage
 
 # One past day with two periods: $100 at 00:00, then $500 at 00:30, which was short of capacity
@@ -109,3 +110,53 @@ def test_strategies_fill_energy_bands_from_band_1(strategy, bands):
     bids = strategy(HISTORY, WINDOW)
     assert sorted(bids.loc[bids["product"] == "Energy", "band"].unique()) == bands
     assert validate_bids(bids) == []
+
+
+# price_for_shortages: bids for 30 Jul 01:00-02:30, with the plants of helpers.OUTAGE_RULES (1,500 MW) and their
+# stacks for 1 Jul, all published by then. Net demand is forecast at 600 MW, and the reserve requirements are
+# 695 MW (no 550 MW event), so the margin is 205 MW, less the MW out: a 100 MW derating that the forecast issued at
+# 00:00 shows, and the forced outage from 02:00 (500 MW).
+SHORTAGE_WINDOW = pd.date_range("2026-07-30 01:00", periods=4, freq=timing.PERIOD_LENGTH, tz=timing.TZ)
+SHORTAGE_FORECASTS = pd.DataFrame({"period_sgt": SHORTAGE_WINDOW,
+                                   "issue_time_sgt": SHORTAGE_WINDOW - pd.Timedelta(hours=2),
+                                   "forecast_load_mw": 600.0, "forecast_solar_mw": 0.0,
+                                   "known_outage_mw_at_issue": [0.0, 0.0, 100.0, 100.0]})
+JULY_STACKS = outage_stacks(pd.date_range("2026-07-01", periods=48, freq="30min", tz=timing.TZ), PLANTS, OUTAGE_RULES)
+
+
+def base_bids(history, periods):
+    """10 MW of energy, 60 MW of regulation and 30 MW of contingency, all at $0.00."""
+    return pd.concat([bid_table(periods, product, 1, 0.0, mw)
+                      for product, mw in [("Energy", 10.0), ("Regulation", 60.0), ("Contingency Reserve", 30.0)]],
+                     ignore_index=True)
+
+
+def shortage_bids(forecasts=SHORTAGE_FORECASTS):
+    return price_for_shortages(None, SHORTAGE_WINDOW, forecasts, JULY_STACKS, base=base_bids)
+
+
+def test_projected_margin_is_capacity_less_net_demand_outages_and_requirements():
+    margin = projected_margin_mw(SHORTAGE_FORECASTS, SHORTAGE_WINDOW, pd.Series(PLANTS), OUTAGE_RULES)
+    # 01:00's gate closure (29 Jul 23:55) is before the forecast that shows the derating; 01:30's (00:25) is after it
+    assert margin.tolist() == [205.0, 105.0, -395.0, -395.0]
+
+
+def test_price_for_shortages_prices_the_reserves_where_the_margin_is_under_150_mw():
+    bids = shortage_bids()
+    prices = bids.pivot(index="period_sgt", columns="product", values="price")
+    for reserve in ["Regulation", "Contingency Reserve"]:
+        assert prices[reserve].tolist() == [0.0, 749.99, 749.99, 749.99]
+    assert (prices["Energy"] == 0.0).all()
+    assert bids["mw"].equals(base_bids(None, SHORTAGE_WINDOW)["mw"])
+    assert validate_bids(bids) == []
+
+
+def test_price_for_shortages_uses_only_forecasts_issued_by_each_gate_closure():
+    # FAQ 17: whatever the forecasts issued after a period's gate closure say, its bids are the same
+    bids = shortage_bids()
+    for period in SHORTAGE_WINDOW:
+        tampered = SHORTAGE_FORECASTS.copy()
+        late = tampered["issue_time_sgt"] > period - timing.GATE_CLOSURE
+        tampered.loc[late, ["forecast_load_mw", "known_outage_mw_at_issue"]] = [9000.0, 1500.0]
+        replanned = shortage_bids(tampered)
+        assert replanned[replanned["period_sgt"] == period].equals(bids[bids["period_sgt"] == period])

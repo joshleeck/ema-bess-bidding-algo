@@ -61,7 +61,8 @@ Items marked *(planned)* don't exist yet.
 │   ├── 09_outage_generator.ipynb        # reverse-engineering and projecting the outage generator
 │   └── strategies/                      # one notebook per strategy we try: write-up, results, learnings
 │       ├── README.md                    # how strategies are compared, all their results, ideas to try next
-│       └── 01_average_day.ipynb         # average-day plan, and don't charge when tight (was notebook 04)
+│       ├── 01_average_day.ipynb         # average-day plan, and don't charge when tight (was notebook 04)
+│       └── 02_price_for_shortages.ipynb # the same plan, with reserves priced for shortages (outage clocks)
 ├── src/
 │   ├── rules.py              # unconfirmed hackathon rules in one place (toggleable)
 │   ├── timing.py             # trading periods (48 a day, SGT), gate closure and 28-day delay
@@ -72,10 +73,10 @@ Items marked *(planned)* don't exist yet.
 │   ├── clearing.py           # clear our bids: at fixed prices, or by clearing the market again with them
 │   ├── backtest.py           # backtest: check bids -> clear -> deliver within the battery's limits -> revenue
 │   ├── scorecard.py          # the standard tests every strategy is compared on
-│   ├── projection.py         # November's market for scoring: offers, outages, net demand, requirements, prices
+│   ├── projection.py         # November's market for scoring (bids use only its requirement clock)
 │   ├── planning.py           # best schedule for given prices; turn a schedule into bids
 │   ├── reference_strategies.py  # simple strategies and the perfect-foresight upper bound
-│   ├── bidding.py            # our bidding strategy (average-day plan, with the tight rule)
+│   ├── bidding.py            # our bidding strategies: average-day plan, and reserves priced for shortages
 │   ├── plotting.py           # chart style for the notebooks
 │   ├── features.py           # (planned) feature engineering (timing-safe)
 │   ├── model.py              # (planned) price / clearing outcome estimation
@@ -180,17 +181,17 @@ The algorithm uses only information that would have been available at the time o
 
 **Forecasts:** `load_forecasts()` in `src/data_loading.py` keeps only the latest forecast issued by gate closure for each period (tested in `tests/test_data_loading.py`). It never reads the training file's actual load and solar. It loads the Jul–Oct and November forecasts together, because November's tight level comes from how tight past shortages were forecast to be. `tests/test_bidding.py` also checks that a later forecast never changes an earlier bid, for any product.
 
-**Offer stacks:** `available_stacks()` in `src/data_loading.py` keeps only the stacks published by gate closure (tested in `tests/test_data_loading.py`). Part 1 labels its stacks for 3–30 Jun 8 hours late. EMA's email confirms that their period numbers are right, so `load_stacks()` moves them back. Our current strategy (`average_day_plan`) does not read offer stacks yet.
+**Offer stacks:** `available_stacks()` in `src/data_loading.py` keeps only the stacks published by gate closure (tested in `tests/test_data_loading.py`). Part 1 labels its stacks for 3–30 Jun 8 hours late. EMA's email confirms that their period numbers are right, so `load_stacks()` moves them back. Strategy 02 (`price_for_shortages()` in `src/bidding.py`) reads only the stacks published by gate closure for its first period, to fit the outage clocks (`published_schedule()` in `src/outages.py`, tested in `tests/test_outages.py`).
 
 **Outages:** `project_outage_mw()` in `src/outages.py` gives a bid the MW out it can know by gate closure (notebook 09, section 5). It adds two things:
 - the forced and planned outages, from rules fitted on the 1 Jul – 31 Aug stacks (`fit_outage_schedule()`), all published by 28 Sep. Fitted again on every stack published by November's first gate closure, the rules come out the same;
 - any derating already under way, from the latest forecast issued by the period's gate closure, 1.5 hours before it.
 
-`tests/test_outages.py` checks that a later forecast never changes a projection, and notebook 09 projects each November period again from only what was published by its own gate closure.
+`tests/test_outages.py` checks that a later forecast never changes a projection, and notebook 09 projects each November period again from only what was published by its own gate closure. Strategy 02 uses it to project each period's capacity margin (`projected_margin_mw()` in `src/bidding.py`). `tests/test_bidding.py` checks that a forecast issued after a period's gate closure never changes that period's bids, and notebook strategies/02 projects each November period's margin again from only what was published by its own gate closure.
 
 **Prices:** `available_prices()` in `src/data_loading.py` keeps only the prices published by gate closure for the first period bid for (tested in `tests/test_data_loading.py`). `split_window()` in `src/backtest.py` gives a strategy only those, so every backtest and scorecard test does too (tested in `tests/test_backtest.py`). That leaves out the last 3 periods before the window. No bid in our notebooks changes, so their results stand.
 
-**Scoring November:** `src/projection.py` projects November's market (`project_market()`, notebook 06), so that bids can be scored there by clearing the market again with them, as EMA does (FAQ 3). The scorecard scores every strategy there (`src/scorecard.py`). It uses each period's latest forecast, issued 30 minutes before it (`load_forecasts(cutoff=pd.Timedelta(0))`), in place of the actual outcome. That's after gate closure, so it is for scoring only: the bidding code never uses it.
+**Scoring November:** `src/projection.py` projects November's market (`project_market()`, notebook 06), so that bids can be scored there by clearing the market again with them, as EMA does (FAQ 3). The scorecard scores every strategy there (`src/scorecard.py`). It uses each period's latest forecast, issued 30 minutes before it (`load_forecasts(cutoff=pd.Timedelta(0))`), in place of the actual outcome. That's after gate closure, so it is for scoring only: the bidding code never uses it. Bids use only the requirements' clock (`reserve_requirements()`), which needs nothing but the time.
 
 **External data:** The Call for Participation (§6) mentions external data, but EMA's Phase 1 dataset email (Part 1) requires participants to use *only* EMA-provided data. We follow the stricter email rule.
 
@@ -240,7 +241,7 @@ All of them live in one place: `Rules` / `DEFAULT` in `src/rules.py`. You can ei
 - **A forecast's MW out can be used for another period's bid (FAQ 17).** Each forecast's `known_outage_mw_at_issue` is the MW out when it was issued, whichever period the forecast is for. FAQ 17 allows forecasts "and other market information published at or before" gate closure. So a bid uses the MW out from the latest forecast issued by then, 1.5 hours before its period, although that forecast is for a later period (`project_outage_mw()`).
 - **What gets cut, and in what order (FAQ 9).** Energy is cut first, as far as SOC requires. Then all three reserves are cut by the same share, until they fit within 100 MW with the energy delivered, and SOC backs them (`settle()`). Cuts come after clearing, so they don't move prices. Our strategy plans within these limits, so in our tests none of its MW are cut.
 - **The 100 MW check on offers (FAQ 11–12).** If a period offers to charge, its reserves can reach 100 MW plus the charging offered. Otherwise they share 100 MW with the discharging offered. FAQ 12's example offer (−60 and +60 MW, with 160 MW of reserves) passes (`validate_bids()`).
-- **Ties at the clearing price (FAQ 16 covers energy only).** `clear_price_taker` clears a reserve offer only if it's priced below the clearing price, as for discharging. `clear_market` solves the clearing's linear program, so a band priced exactly at the clearing price can clear in part (it doesn't use RC383's pro-rata tie-breaking, Annex 1 D.20A). The average-day plan bids only at \$0.00 and \$4,500, so for it this matters only when a clearing price is exactly one of those.
+- **Ties at the clearing price (FAQ 16 covers energy only).** `clear_price_taker` clears a reserve offer only if it's priced below the clearing price, as for discharging. `clear_market` solves the clearing's linear program, so a band priced exactly at the clearing price can clear in part (it doesn't use RC383's pro-rata tie-breaking, Annex 1 D.20A). The average-day plan bids only at \$0.00 and \$4,500, so for it this matters only when a clearing price is exactly one of those. Strategy 02 also offers reserves at \$749.99. When the market is short by less than that offer, ours is the marginal offer: it sets the price at \$749.99 and clears in part, on the MW short.
 - **Our battery's ramp rate (RC383 D.19.1.1A & D.19.1.2A):** not modelled. RC383 limits storage by ramp rates that EMA's template doesn't ask for, so neither our planning nor `clear_market` limits how fast our battery's energy changes. The synthetic plants' 42 % ramp share (`RAMP_SHARE`, notebook 03) was fitted to EMA's prices and doesn't apply to us.
 
 **Notebooks:** 02, 05, 06 and strategy 01 were run again under EMA's rules, and their findings rewritten. 01 and 03, whose outputs didn't change, have "Update" notes where the FAQ answered their questions. The versions from before the FAQ are in the git history (commit f2dd7c4).

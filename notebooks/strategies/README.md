@@ -19,7 +19,10 @@ The tests cover different days, so compare rows within a column. When a notebook
 | | all regulation, for scale | 1,101,911 | 992,261 | 1,584 |
 | [01](01_average_day.ipynb) | average-day plan | 1,202,229 | 1,097,868 | 0 |
 | [01](01_average_day.ipynb) | average-day plan + tight rule | 1,202,229 | 1,097,868 | 0 |
+| [02](02_price_for_shortages.ipynb) | average-day plan, reserves priced for shortages | 1,185,097 | 1,107,608 | 0 |
 | | perfect foresight, for scale (not an upper bound: its bids move the prices it planned with) | 1,192,234 | 1,061,010 | 0 |
+
+Notebook 02 also scores 4–31 Oct, which has EMA's biggest event (12–13 Oct), cleared again with EMA's October offers: the average-day plan earns \$1,910,434, and with reserves priced for shortages \$1,972,575 (+\$62.1k).
 
 Before EMA's FAQ, this table also had tests at fixed prices, and with and without RC386's SOC limits on reserves. That version is in the git history (commit f2dd7c4).
 
@@ -27,9 +30,11 @@ Before EMA's FAQ, this table also had tests at fixed prices, and with and withou
 
 Collected from the notebooks' last sections, most promising first. Each links to the evidence. Cross one out when a notebook tries it.
 
-1. Fix or drop the tight rule: it leaves the battery low for the rest of the month ([01](01_average_day.ipynb), sections 2–3).
-2. Start 550 MW events with energy to sell ([01](01_average_day.ipynb), section 3).
-3. Forecast each day separately, from tightness and the 19-day event pattern ([01](01_average_day.ipynb), section 3).
+1. Fix or drop the tight rule: it leaves the battery low for the rest of the month ([01](01_average_day.ipynb), sections 2–3). Strategy 02 needs the same fix: keep the plan's energy out of the periods it prices, and plan the energy again around them. On 13 Oct, charging and selling there cost \$11.9k ([02](02_price_for_shortages.ipynb), sections 1 and 3).
+2. Score the 19–20 Nov event over net demand scenarios. Pricing for shortages gains on the MW short below our 100 MW, and the projected market takes one forecast as November's net demand ([02](02_price_for_shortages.ipynb), section 3).
+3. Add 4–31 Oct to the scorecard: it is the only window with a big event that can be cleared again with EMA's offers ([02](02_price_for_shortages.ipynb), section 3).
+4. Forecast each day separately, from tightness and the 19-day event pattern ([01](01_average_day.ipynb), section 3).
+5. Start 550 MW events with energy to sell ([01](01_average_day.ipynb), section 3). Strategy 02 found no need to charge up for its reserves, and selling at \$0.00 into a small shortage ends it, so this now competes with pricing reserves for shortages ([02](02_price_for_shortages.ipynb), section 3).
 
 ## Adding a strategy
 
