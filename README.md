@@ -75,31 +75,72 @@ Items marked *(planned)* don't exist yet.
 │   ├── plotting.py           # chart style for the notebooks
 │   ├── features.py           # (planned) feature engineering (timing-safe)
 │   ├── model.py              # (planned) price / clearing outcome estimation
-│   └── run.py                # (planned) entry point: produces the submission workbook
+│   └── run.py                # generate and validate the submission workbook
 ├── tests/                    # unit tests on hand-worked examples, including RC383's
 ├── output/
-│   └── BESS_Competition_Template.xlsx   # (planned) final bidding schedules
+│   └── BESS_Competition_Template_Average_Day_Plan.xlsx   # generated bidding schedules
 └── docs/
-    └── strategy.md           # (planned, optional) extended strategy write-up
+    └── strategy.md           # submission strategy, assumptions and automation boundary
 ```
 
 ## Setup
 
-Python 3.12 (pinned in `.python-version`), with dependencies pinned in `requirements.txt`. We use [uv](https://docs.astral.sh/uv/) locally; `pip install -r requirements.txt` in any Python 3.12 virtual environment works too.
+Use Python 3.12 (specified in `.python-version`) and install the exact package versions pinned in `requirements.txt`. Run the commands below from the repository root. The standard-library virtual environment workflow does not require `uv`.
 
-```bash
-uv venv                               # create .venv (Python 3.12)
-uv pip install -r requirements.txt    # install pinned dependencies
+### Windows (PowerShell)
 
-# put EMA's three dataset zips in data/raw/ (not committed), then unzip them there
-unzip "data/raw/(Part 1) Phase_1_Competition_Training_Datasets.zip" -d data/raw
-unzip "data/raw/(Part 2) Phase_1_Competition_Training_Datasets.zip" -d data/raw
-unzip data/raw/Phase_1_Competition_Test_Dataset.zip -d data/raw
-
-uv run pytest                         # run the tests
+```powershell
+py -3.12 --version
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Run scripts with `uv run python <script>`. For notebooks, select `.venv` as the kernel in VS Code or Jupyter.
+If the `py` launcher is unavailable, install Python 3.12 and use `python` in its place.
+
+### macOS / Linux
+
+```bash
+python3.12 --version
+python3.12 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+### Competition data
+
+Obtain the three EMA dataset archives through the authorized competition materials; they are not included in this repository. Put the archives in `data/raw/` and extract each one into that same directory, preserving the folder names inside the archives. The `data/raw/` directory is git-ignored. See [Data](#data) for archive contents and the filenames expected by the loaders. The workbook template is `data/BESS_Competition_Template.xlsx`.
+
+On Windows, extract each archive by right-clicking it in File Explorer and choosing **Extract All...**, with `data\raw` as the destination. Or use PowerShell from the repository root:
+
+```powershell
+Expand-Archive -LiteralPath 'data\raw\(Part 1) Phase_1_Competition_Training_Datasets.zip' -DestinationPath 'data\raw'
+Expand-Archive -LiteralPath 'data\raw\(Part 2) Phase_1_Competition_Training_Datasets.zip' -DestinationPath 'data\raw'
+Expand-Archive -LiteralPath 'data\raw\Phase_1_Competition_Test_Dataset.zip' -DestinationPath 'data\raw'
+```
+
+On macOS/Linux, with `unzip` installed, run these from the repository root:
+
+```bash
+unzip 'data/raw/(Part 1) Phase_1_Competition_Training_Datasets.zip' -d data/raw
+unzip 'data/raw/(Part 2) Phase_1_Competition_Training_Datasets.zip' -d data/raw
+unzip data/raw/Phase_1_Competition_Test_Dataset.zip -d data/raw
+```
+
+For the submission workbook generator, the Part 1 training archive, the test archive, and the template must be present. The Part 2 archive is needed for the complete training offer-stack dataset used in exploratory analysis; having all three archives also supports the full test suite and notebooks.
+
+### Run the project
+
+From the repository root, run the tests and generate the default November schedule with the virtual-environment Python:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m src.run
+```
+
+On macOS/Linux, use `.venv/bin/python` instead of `.\.venv\Scripts\python.exe`. The generator writes `output/BESS_Competition_Template_Average_Day_Plan.xlsx` and leaves the supplied template unchanged. Run `.\.venv\Scripts\python.exe -m src.run --help` (Windows) or `.venv/bin/python -m src.run --help` (macOS/Linux) to see options for specifying another template or output path.
+
+For notebooks, select the `.venv` Python interpreter/kernel in VS Code or Jupyter; `ipykernel` is included in `requirements.txt`.
 
 ## Data
 
@@ -117,13 +158,11 @@ The delayed historical offer stack training data is split across two parts. **Th
 
 ## Strategy Description
 
-> Fill in with your own approach. EMA asks for the methodology, key assumptions, treatment of BESS operating constraints, and the automation boundary.
-
-Until we choose the strategy to submit, each strategy we try is written up in the first cell of its notebook in [`notebooks/strategies/`](notebooks/strategies/README.md), next to its results and learnings.
+The selected submission strategy is the plain `average_day_plan()` baseline from notebook 06, without its optional tight-market rule. It estimates each product's price from the historical median for the same half-hour of the day, then jointly optimizes energy and reserve quantities over the submission horizon. The full methodology, assumptions, operating constraints and automation boundary are documented in [`docs/strategy.md`](docs/strategy.md).
 
 ### Methodology
 
-*Describe how the algorithm works end to end, for example: how market conditions are analysed, how clearing prices or offer stack behaviour are estimated, how capacity is allocated across products, and how price-quantity bid curves are constructed.*
+The linear program maximizes scheduled revenue at those historical median prices while respecting modeled SOC, power and reserve-backing limits. The resulting schedule is converted into one price band per active product: charging at $4,500/MWh and discharging/reserves at $0/MWh. The November forecast file is used to establish the required period coverage, but its forecast values, projected prices and projected market outcomes are not inputs to this baseline's bidding decisions.
 
 ## Timing and No-Lookahead Compliance
 
@@ -149,13 +188,9 @@ The algorithm uses only information that would have been available at the time o
 
 The hypothetical battery is **100 MW / 100 MWh**. Because dispatch and SOC are unknown at bidding time, the algorithm must account for them conservatively.
 
-*Describe how the following are handled:*
+The plan starts at 50 MWh, carries SOC between all half-hour periods without a daily reset, and keeps SOC between 5 and 95 MWh. It uses 85% round-trip efficiency split evenly between charging and discharging. Energy and reserve commitments are optimized together: discharge and reserves share the 100 MW limit, while charging is represented as negative MW under EMA's convention; reserve quantities must also be backed by SOC for the full period. The default additionally leaves room for downward regulation activation. Reserve activation itself is assumed to be zero, as in the competition's simplified evaluation.
 
-- *Maximum charge and discharge power (100 MW)*
-- *Energy capacity (100 MWh) and SOC limits*
-- *Joint capacity allocation across Energy, Primary Reserve, Contingency Reserve and Regulation, avoiding commitments that cannot be delivered simultaneously*
-- *Round-trip efficiency, if applicable*
-- *SOC uncertainty, since SOC is determined by EMA's market simulation*
+The optimizer plans SOC from the assumed initial condition and modeled dispatch; it cannot observe or correct for EMA's actual dispatch or SOC during the submission window. This uncertainty and the rules that EMA has not confirmed require human review; see [`docs/strategy.md`](docs/strategy.md).
 
 ## Rules EMA Has Confirmed
 
@@ -201,7 +236,9 @@ All of them live in one place: `Rules` / `DEFAULT` in `src/rules.py`. You can ei
 
 ## Submission
 
-EMA's email: name the submission ZIP after the registered email address, with "@" replaced by "_", for example `emailaddress_email.com_Phase1submission.zip`.
+With the EMA datasets installed as described above, run `python -m src.run` to create `output/BESS_Competition_Template_Average_Day_Plan.xlsx`. This keeps the original template unchanged and populates all November date/period/product rows. Review the generated workbook and strategy assumptions before submitting. Creating the bidding schedule is automated; the final review, registered-email ZIP naming (replace `@` with `_`), upload and competition sign-off remain manual.
+
+EMA's email gives the ZIP naming pattern `emailaddress_email.com_Phase1submission.zip`; the participant must use their own registered email address.
 
 ## Disclaimer
 
