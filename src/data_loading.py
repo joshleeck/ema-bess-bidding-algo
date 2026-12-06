@@ -136,16 +136,17 @@ def load_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS), cutoff=timing.GAT
     return combined[times + values].sort_values("period_sgt").reset_index(drop=True)
 
 
-# The forecasts our bids use (bid_forecasts): for each period, the newest ones made 1, 2 and 3 hours ahead that
-# are out by its gate closure, averaged (notebook 10).
-BID_LEADS = (1.0, 2.0, 3.0)
+# The forecasts our bids use (bid_forecasts): for each period, its own forecasts made 2 and 3 hours ahead, both out
+# by its gate closure, averaged (notebook 10).
+BID_LEADS = (2.0, 3.0)
 
 
 def bid_forecasts(paths=(TRAINING_FORECASTS, TEST_FORECASTS)):
     """The forecasts our bids use: load_forecasts() averaged over BID_LEADS, all out by gate closure.
 
-    The 2 h and 3 h forecasts are the period's own, and the 1 h one is the previous period's, issued 90 minutes
-    before the period. Their errors partly cancel, and the MW out comes from that newest one.
+    Their errors partly cancel, and the MW out comes from the newer, the 2 h one. The newest forecast out by gate
+    closure, the previous period's 1 h one, is left out: where a 550 MW event starts or ends, it is on the other
+    side of the load's step, and misses by about 200 MW (notebook 10, section 3).
     """
     return load_forecasts(paths, lead_hours=BID_LEADS)
 

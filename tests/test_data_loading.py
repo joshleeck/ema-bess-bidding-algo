@@ -126,14 +126,14 @@ def test_available_prices_are_those_published_by_gate_closure():
     assert available_prices(prices, "2026-11-01 02:00")["energy_price"].tolist() == [10.0]
 
 
-def test_bid_forecasts_average_the_1_2_and_3_hour_forecasts_out_by_gate_closure(tmp_path):
-    # For 12:00 (gate closure 10:55): its own 3 h and 2 h forecasts (1,000 and 1,020 MW), and 11:30's 1 h one
-    # (940 MW, issued at 10:30). 12:00's own 1 h forecast, issued at 11:00, is too late.
+def test_bid_forecasts_average_the_periods_own_2_and_3_hour_forecasts(tmp_path):
+    # For 12:00 (gate closure 10:55): its own 3 h and 2 h forecasts (1,000 and 1,020 MW). 11:30's 1 h forecast
+    # (940 MW, issued at 10:30) is out by then too, but it's for another period, so it's left out.
     path, times = write_shifted_lead_forecasts(tmp_path / "forecasts.csv")
     target = bid_forecasts([path]).set_index("period_sgt").loc[times[2]]
-    assert target["forecast_load_mw"] == pytest.approx((1000.0 + 1020.0 + 940.0) / 3)
-    assert target["issue_time_sgt"] == pd.Timestamp("2026-11-01 10:30", tz="Asia/Singapore")
-    assert target["known_outage_mw_at_issue"] == 130.0  # that of the newest forecast, 11:30's 1 h one
+    assert target["forecast_load_mw"] == pytest.approx((1000.0 + 1020.0) / 2)
+    assert target["issue_time_sgt"] == pd.Timestamp("2026-11-01 10:00", tz="Asia/Singapore")
+    assert target["known_outage_mw_at_issue"] == 220.0  # that of the newer forecast, the 2 h one
 
 
 def test_solar_shape_is_a_half_sine_from_06_00_to_18_00():
