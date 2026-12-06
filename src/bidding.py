@@ -13,13 +13,14 @@ from src import battery, timing
 from src import rules as rule_config
 from src.bids import PRODUCTS, RESERVES
 from src.clearing import SHORTFALL_PENALTIES
-from src.data_loading import forecast_net_demand
+from src.data_loading import expected_net_demand
 from src.outages import project_outage_mw, published_schedule
 from src.planning import best_schedule, schedule_bids
 from src.projection import reserve_requirements
 
-# price_for_shortages: a period may run short if its projected margin is under this (MW). Chosen on Jul-Aug, where
-# 4 of the 20 periods projected under 150 MW ran short, and none of the 27 projected at 150-250 MW did
+# price_for_shortages: a period may run short if its projected margin is under this (MW). Chosen on Jul-Aug with EMA's
+# own net demand forecast, where 4 of the 20 periods projected under 150 MW ran short, and none of the 27 projected at
+# 150-250 MW did. Our forecast (bid_forecasts) projects the margin more closely, so 150 MW is now on the safe side
 # (notebook strategies/02, section 2).
 MAY_RUN_SHORT_MW = 150.0
 # There, the reserves are offered just under the lowest shortfall price, primary's $750, instead of at $0.00.
@@ -31,9 +32,9 @@ def average_day_plan(history, periods, forecasts=None, rules=None):
 
     1. Forecast each price as its median in `history` at that time of day (average_day_prices).
     2. Plan the best schedule for those prices (best_schedule), with SOC behind every reserve.
-    3. If `forecasts` (load_forecasts) is given, cancel the charging planned in tight periods. A period
+    3. If `forecasts` (bid_forecasts) is given, cancel the charging planned in tight periods. A period
        is tight if its tightness_mw is at or above tight_level. `forecasts` must cover both `periods`
-       and the past shortages in `history`, as load_forecasts() does.
+       and the past shortages in `history`, as bid_forecasts() does.
     4. Re-run the battery, so it sells only the energy it still has, then choose the best reserves around
        that energy.
     """
@@ -69,8 +70,8 @@ def is_shortage(history):
 
 def tightness_mw(forecasts):
     """How tight the market is forecast to be in each period: net demand plus the capacity known to be
-    out (MW). `forecasts` comes from load_forecasts(); returns a Series indexed by period_sgt."""
-    return forecast_net_demand(forecasts) + forecasts.set_index("period_sgt")["known_outage_mw_at_issue"]
+    out (MW). `forecasts` comes from bid_forecasts(); returns a Series indexed by period_sgt."""
+    return expected_net_demand(forecasts) + forecasts.set_index("period_sgt")["known_outage_mw_at_issue"]
 
 
 def tight_level(history, tightness):
@@ -89,14 +90,15 @@ def projected_margin_mw(forecasts, periods, capacities, outage_rules):
     the plants' capacity, less forecast net demand, the MW projected to be out and the reserve requirements.
     Below 0, the market runs short.
 
-    `forecasts` is load_forecasts(): each period's latest forecast, issued by gate closure, gives its net demand,
-    and the MW out it shows adds any derating to the outage schedule (project_outage_mw). `capacities` and
-    `outage_rules` are the plants' capacities and the outage schedule (published_schedule in src/outages.py).
-    The requirements follow their clock (reserve_requirements in src/projection.py).
+    `forecasts` is bid_forecasts(): those out by each period's gate closure give its net demand
+    (expected_net_demand), and the MW out in the latest of them adds any derating to the outage schedule
+    (project_outage_mw). `capacities` and `outage_rules` are the plants' capacities and the outage schedule
+    (published_schedule in src/outages.py). The requirements follow their clock (reserve_requirements in
+    src/projection.py).
     Returns a Series indexed by period_sgt.
     """
     times = timing.to_sgt(periods)
-    net_demand = forecast_net_demand(forecasts).loc[times].to_numpy()
+    net_demand = expected_net_demand(forecasts).loc[times].to_numpy()
     out_mw = project_outage_mw(times, capacities, outage_rules, forecasts=forecasts).to_numpy()
     requirements = reserve_requirements(times).sum(axis=1).to_numpy()
     return pd.Series(capacities.sum() - net_demand - out_mw - requirements, index=times, name="margin_mw")
@@ -111,7 +113,7 @@ def price_for_shortages(history, periods, forecasts, stacks, base=average_day_pl
        SHORTAGE_OFFER_PRICE ($749.99) instead of $0.00. If the market runs short by less than they would cover,
        they clear on the MW short, at about $750, instead of ending the shortage. If it runs shorter, they all
        clear, as at $0.00. If it doesn't run short, they don't clear.
-    The energy bids are `base`'s, so the SOC is too. `forecasts` is load_forecasts(), and `stacks` is all EMA's
+    The energy bids are `base`'s, so the SOC is too. `forecasts` is bid_forecasts(), and `stacks` is all EMA's
     offer stacks (load_stacks(ALL_STACKS)), of which only those published by the first gate closure are used.
     """
     times = timing.to_sgt(periods)

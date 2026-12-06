@@ -7,6 +7,7 @@ from helpers import OUTAGE_RULES, PLANTS, outage_stacks, periods, prices_table
 from src import timing
 from src.bidding import average_day_plan, average_day_prices, price_for_shortages, projected_margin_mw, tightness_mw
 from src.bids import PRODUCTS, bid_table, validate_bids
+from src.data_loading import SOLAR_PEAK_MW
 from src.reference_strategies import all_in, threshold_arbitrage
 
 # One past day with two periods: $100 at 00:00, then $500 at 00:30, which was short of capacity
@@ -16,7 +17,8 @@ WINDOW = periods(50)[48:]  # the same two times the next day
 
 
 def forecasts_table(times, tightness):
-    """Forecasts for `times` with the given tightness (MW): all load, no solar or outages."""
+    """Forecasts for `times` with the given tightness (MW): all load, no outages, and no solar forecast (at night,
+    as in these tests, we expect none)."""
     return pd.DataFrame({"period_sgt": times, "forecast_load_mw": tightness, "forecast_solar_mw": 0.0,
                          "known_outage_mw_at_issue": 0.0})
 
@@ -44,10 +46,11 @@ def test_average_day_prices_take_the_median_at_each_time_of_day():
     assert average_day_prices(history, WINDOW)["energy_price"].tolist() == [300.0, 20.0]
 
 
-def test_tightness_is_net_demand_plus_known_outages():
-    forecasts = forecasts_table(periods(1), 7000.0).assign(forecast_solar_mw=300.0,
-                                                           known_outage_mw_at_issue=500.0)
-    assert tightness_mw(forecasts).tolist() == [7200.0]
+def test_tightness_is_expected_net_demand_plus_known_outages():
+    # EMA's solar forecast (300 MW) is left out: we expect no solar at 00:00, and the sine's peak at 12:00
+    times = pd.DatetimeIndex(["2026-11-01 00:00", "2026-11-01 12:00"], tz=timing.TZ)
+    forecasts = forecasts_table(times, 7000.0).assign(forecast_solar_mw=300.0, known_outage_mw_at_issue=500.0)
+    assert tightness_mw(forecasts).tolist() == [7500.0, 7500.0 - SOLAR_PEAK_MW]
 
 
 @pytest.mark.parametrize("window_tightness, expected", [
@@ -113,13 +116,14 @@ def test_strategies_fill_energy_bands_from_band_1(strategy, bands):
 
 
 # price_for_shortages: bids for 30 Jul 01:00-02:30, with the plants of helpers.OUTAGE_RULES (1,500 MW) and their
-# stacks for 1 Jul, all published by then. Net demand is forecast at 600 MW, and the reserve requirements are
-# 695 MW (no 550 MW event), so the margin is 205 MW, less the MW out: a 100 MW derating that the forecast issued at
-# 00:00 shows, and the forced outage from 02:00 (500 MW).
+# stacks for 1 Jul, all published by then. Net demand is forecast at 600 MW: EMA's load forecast, with no solar at
+# night (its solar forecast, 50 MW, is left out). The reserve requirements are 695 MW (no 550 MW event), so the
+# margin is 205 MW, less the MW out: a 100 MW derating that the forecast issued at 00:00 shows, and the forced
+# outage from 02:00 (500 MW).
 SHORTAGE_WINDOW = pd.date_range("2026-07-30 01:00", periods=4, freq=timing.PERIOD_LENGTH, tz=timing.TZ)
 SHORTAGE_FORECASTS = pd.DataFrame({"period_sgt": SHORTAGE_WINDOW,
                                    "issue_time_sgt": SHORTAGE_WINDOW - pd.Timedelta(hours=2),
-                                   "forecast_load_mw": 600.0, "forecast_solar_mw": 0.0,
+                                   "forecast_load_mw": 600.0, "forecast_solar_mw": 50.0,
                                    "known_outage_mw_at_issue": [0.0, 0.0, 100.0, 100.0]})
 JULY_STACKS = outage_stacks(pd.date_range("2026-07-01", periods=48, freq="30min", tz=timing.TZ), PLANTS, OUTAGE_RULES)
 

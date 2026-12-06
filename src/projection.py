@@ -5,10 +5,11 @@ EMA keeps November's outcomes to score us, and its offer stacks end on 2 Nov. Cl
 inputs. EMA's synthetic data follows simple rules for each of them (notebook 06):
 1. The plants' offers (project_stacks). Each plant offers a fixed share of its available MW in each band, at
    its own price for that band, plus a markup that every plant adds, plus noise. The markup rises with
-   utilisation: forecast net demand over the plants' total available MW.
+   utilisation: EMA's forecast of net demand (forecast_net_demand) over the plants' total available MW.
 2. Each plant's available MW (plants_available). The forecasts give the total MW out in every period
    (known_outage_mw in src/outages.py). Which plants are out is guessed.
-3. Net demand (project_system): each period's latest forecast, issued 30 minutes before it.
+3. Net demand (project_system): each period's latest load forecast, issued 30 minutes before it, less the
+   solar we expect (expected_net_demand).
 4. The reserve requirements (reserve_requirements): fixed, except that contingency rises every 19 days.
 project_market() puts them together, and clears the projected market without our bids for its prices.
 
@@ -25,7 +26,7 @@ import pandas as pd
 from src import timing
 from src.bids import PRODUCTS, no_bids
 from src.clearing import clear_market
-from src.data_loading import forecast_net_demand
+from src.data_loading import expected_net_demand, forecast_net_demand
 from src.outages import TOLERANCE, known_outage_mw, plant_capacities, plant_periods
 
 # 1. Offers. Every plant adds the same markup to its own price in each band: a flat markup, plus a slope
@@ -79,10 +80,11 @@ def project_market(prices, stacks, forecasts, seed=0):
 def project_system(forecasts):
     """Net demand and the reserve requirements in each period of `forecasts`, in load_prices()' columns.
 
-    `forecasts` is load_forecasts(cutoff=pd.Timedelta(0)). Each period's latest forecast of net demand stands
-    in for the actual one. There are no prices, so score bids by clearing the market with them (clear_market).
+    `forecasts` is load_forecasts(cutoff=pd.Timedelta(0)). Each period's latest load forecast, less the solar we
+    expect (expected_net_demand), stands in for its actual net demand. There are no prices, so score bids by
+    clearing the market with them (clear_market).
     """
-    system = forecast_net_demand(forecasts).rename("net_demand_mw").reset_index()
+    system = expected_net_demand(forecasts).rename("net_demand_mw").reset_index()
     return system.join(reserve_requirements(system["period_sgt"]).reset_index(drop=True))
 
 
@@ -107,7 +109,7 @@ def project_stacks(stacks, forecasts, seed=0, noise_sd=NOISE_SD):
     `noise_sd` is the noise's standard deviation for each product.
     """
     rng = np.random.default_rng(seed)
-    net_demand = forecast_net_demand(forecasts)
+    net_demand = forecast_net_demand(forecasts)  # EMA's own forecast: its offers follow it (notebook 06)
     plants = plant_periods(stacks)
     last = plants["period_sgt"].max()
     periods = net_demand.index[net_demand.index > last]
