@@ -63,7 +63,8 @@ Items marked *(planned)* don't exist yet.
 │   └── strategies/                      # one notebook per strategy we try: write-up, results, learnings
 │       ├── README.md                    # how strategies are compared, all their results, ideas to try next
 │       ├── 01_average_day.ipynb         # average-day plan, and don't charge when tight (was notebook 04)
-│       └── 02_price_for_shortages.ipynb # the same plan, with reserves priced for shortages (outage clocks)
+│       ├── 02_price_for_shortages.ipynb # the same plan, with reserves priced for shortages (outage clocks)
+│       └── 03_hold_reserves.ipynb       # hold reserves at one SOC all month, priced for shortages as in 02
 ├── src/
 │   ├── rules.py              # unconfirmed hackathon rules in one place (toggleable)
 │   ├── timing.py             # trading periods (48 a day, SGT), gate closure and 28-day delay
@@ -77,7 +78,7 @@ Items marked *(planned)* don't exist yet.
 │   ├── projection.py         # November's market for scoring (bids use only its requirement clock)
 │   ├── planning.py           # best schedule for given prices; turn a schedule into bids
 │   ├── reference_strategies.py  # simple strategies and the perfect-foresight upper bound
-│   ├── bidding.py            # our bidding strategies: average-day plan, and reserves priced for shortages
+│   ├── bidding.py            # our bidding strategies: average-day plan, hold, and reserves priced for shortages
 │   ├── plotting.py           # chart style for the notebooks
 │   ├── features.py           # (planned) feature engineering (timing-safe)
 │   ├── model.py              # (planned) price / clearing outcome estimation
@@ -228,11 +229,11 @@ EMA's Phase 1 FAQ and its timestamp email (Dec 2026) settled these. The code fol
 
 These come from the live Singapore Wholesale Electricity Market (SWEM) rules, which EMA hasn't said it applies. By default we follow the conservative option where breaking a rule could cost far more than following it.
 
-All of them live in one place: `Rules` / `DEFAULT` in `src/rules.py`. You can either edit the defaults there or pass a modified copy (`rules=rules.DEFAULT.replace(...)`) to any function with a `rules` argument, such as `average_day_plan()`, `validate_bids()` and `backtest()`. In `backtest()` and `evaluate()`, `rules` only sets how the bids are checked and scored: a strategy takes its own (`partial(average_day_plan, rules=...)`).
+All of them live in one place: `Rules` / `DEFAULT` in `src/rules.py`. You can either edit the defaults there or pass a modified copy (`rules=rules.DEFAULT.replace(...)`) to any function with a `rules` argument, such as `average_day_plan()`, `validate_bids()` and `backtest()`. In `backtest()`, `evaluate()` and `scorecard()`, `rules` sets how the bids are checked and scored: a strategy takes its own (`partial(average_day_plan, rules=...)`).
 
 | Rule | Where it comes from | Setting in `src/rules.py` | Default | To change |
 |---|---|---|---|---|
-| Regulation can be called downwards, so it needs room below SOC max to charge for the whole period: a full battery can't hold regulation. In projected November, the plan made with it earns \$1.10M whether EMA checks it or not. Planned without it, the plan would earn \$1.27M if EMA doesn't check it, but \$0.45M if it does (notebook 06, section 6) | RC386 (Appendix 6D, D.19A.4, effective 12 Aug 2025). EMA's FAQ 8 mentions only the 5 % minimum | `regulation_room_to_charge` | `True` | `False` |
+| Regulation can be called downwards, so it needs room below SOC max to charge for the whole period: a full battery can't hold regulation. In projected November, the plan made with it earns \$1.10M whether EMA checks it or not. Planned without it, the plan would earn \$1.27M if EMA doesn't check it, but \$0.45M if it does (notebook 06, section 6). Strategies 01–03 both ways: [notebooks/strategies](notebooks/strategies/README.md) | RC386 (Appendix 6D, D.19A.4, effective 12 Aug 2025). EMA's FAQ 8 mentions only the 5 % minimum | `regulation_room_to_charge` | `True` | `False` |
 | Reserve/regulation MW in 1 decimal place (EMA's synthetic stacks use 3 decimals; the template doesn't say). Storage has no such rule for energy MW (Chapter 6's 5.2.5 is for other plants: 5.2.1), so `best_schedule()` rounds them to 6 decimals, which makes them reproducible | Chapter 6, 5.3.5 and 5.4.6 | `reserve_decimals` | `1` | `6` (only drops solver noise) or `None` (no check or rounding; a period's total can then pass 100 MW by under 0.000001 MW) |
 | Prices in whole cents, and \$0.00 for any 0 MW band | RC383 5.2B.3.1 & 5.2B.4; Chapter 6, 5.3.4, 5.3.6, 5.4.5 & 5.4.7 | `whole_cent_prices`, `zero_mw_priced_zero` | `True`, `True` | `False` |
 

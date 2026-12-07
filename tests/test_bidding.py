@@ -4,8 +4,10 @@ import pandas as pd
 import pytest
 from helpers import OUTAGE_RULES, PLANTS, outage_stacks, periods, prices_table
 
+from src import rules as rule_config
 from src import timing
-from src.bidding import average_day_plan, average_day_prices, price_for_shortages, projected_margin_mw, tightness_mw
+from src.bidding import (average_day_plan, average_day_prices, hold_plan, price_for_shortages, projected_margin_mw,
+                         tightness_mw)
 from src.bids import PRODUCTS, bid_table, validate_bids
 from src.data_loading import SOLAR_PEAK_MW
 from src.reference_strategies import all_in, threshold_arbitrage
@@ -103,10 +105,29 @@ def test_average_day_plan_rejects_out_of_order_periods():
         average_day_plan(HISTORY, WINDOW[::-1])
 
 
+def test_hold_plan_charges_once_then_holds_the_reserves_that_pay_most():
+    # 59.23 MWh backs 100 MW for a whole period: 5 + 100 x 0.5 h / 0.922. Reaching it from 50 MWh takes
+    # 9.23 / (0.922 x 0.5 h) = 20.03 MW in the first period, whose reserves only the starting 50 MWh backs (82.98 MW).
+    # Regulation pays most ($16 against $12), up to its room to charge at 59.23 MWh: (95 - 59.23) / (0.922 x 0.5 h)
+    # = 77.59 MW. Contingency takes the rest. Each is rounded down to 0.1 MW.
+    held = planned_mw(hold_plan(PAID_RESERVES, WINDOW))
+    assert held["Energy"].tolist() == [-20.03, 0.0]
+    assert held["Regulation"].tolist() == [77.5, 77.5]
+    assert held["Contingency Reserve"].tolist() == [5.3, 22.4]
+
+
+def test_hold_plan_holds_only_regulation_without_room_to_charge():
+    no_room = rule_config.DEFAULT.replace(regulation_room_to_charge=False)
+    held = planned_mw(hold_plan(PAID_RESERVES, WINDOW, rules=no_room))
+    assert held["Regulation"].tolist() == [82.9, 100.0]
+    assert held["Contingency Reserve"].tolist() == [0.0, 0.0]
+
+
 @pytest.mark.parametrize("strategy, bands", [
     (partial(all_in, product="Energy"), [1]),
     (threshold_arbitrage, [1, 2]),  # charging in band 1, discharging in band 2
     (average_day_plan, [1]),  # charging or discharging, never both, so always band 1
+    (hold_plan, [1]),  # charging once
 ])
 def test_strategies_fill_energy_bands_from_band_1(strategy, bands):
     # FAQ 16: bands are filled from band 1, with prices rising and charging priced below discharging
