@@ -25,8 +25,8 @@ from src.projection import reserve_requirements
 MAY_RUN_SHORT_MW = 150.0
 # There, the reserves are offered just under the lowest shortfall price, primary's $750, instead of at $0.00.
 SHORTAGE_OFFER_PRICE = SHORTFALL_PENALTIES["Primary Reserve"] - 0.01
-# hold_plan: the least SOC that backs 100 MW of reserves for a whole period (FAQ 8), 59.23 MWh. Any more would only
-# leave less room to charge, which regulation needs (RC386).
+# hold_plan: the least SOC that backs 100 MW of reserves for a whole period (FAQ 8), 59.23 MWh. Any more would back
+# no more, and would leave less room to charge, if regulation needs it (RC386, a setting in src/rules.py).
 HOLD_SOC_MWH = battery.SOC_MIN_MWH + battery.POWER_MW * battery.PERIOD_HOURS / battery.DISCHARGE_EFFICIENCY
 
 
@@ -70,8 +70,8 @@ def hold_plan(history, periods, rules=None):
 
     1. Charge once, in the first period, from the starting SOC to HOLD_SOC_MWH, which backs 100 MW of reserves.
     2. Hold the reserves that pay most at typical prices (average_day_prices), around that energy (best_schedule).
-       With room to charge (RC386, a setting in src/rules.py), that is regulation up to its limit at that SOC,
-       and contingency for the rest.
+       With room to charge (RC386, a setting in src/rules.py, off by default), that is regulation up to its limit
+       at that SOC, and contingency for the rest.
     Bids always clear (schedule_bids), so the SOC is known without seeing any outcome.
     """
     active = rules or rule_config.DEFAULT

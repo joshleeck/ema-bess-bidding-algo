@@ -6,7 +6,7 @@ EMA hasn't said it applies (README, "Rules EMA Hasn't Confirmed").
 
 To test other settings without changing the defaults, pass a Rules instance:
 
-    custom = rules.DEFAULT.replace(regulation_room_to_charge=False, reserve_decimals=6)
+    custom = rules.DEFAULT.replace(regulation_room_to_charge=True, reserve_decimals=6)
 
 To change the project-wide default, edit the defaults on `Rules` below.
 """
@@ -20,8 +20,9 @@ class Rules:
 
     # RC386 (Appendix 6D, D.19A.4): regulation can be called downwards, so the battery also needs room to charge
     # below SOC max, and a full battery can't hold regulation (battery.reserve_limits). EMA's FAQ 8 mentions only
-    # the 5 % minimum.
-    regulation_room_to_charge: bool = True
+    # the 5 % minimum, so we submit without it (our choice, 7 Dec 2026). If EMA does check it, it cuts the
+    # regulation that has no room to charge.
+    regulation_room_to_charge: bool = False
 
     # Decimal places allowed for reserve MW (Chapter 6, 5.3.5 & 5.4.6). None turns the check off.
     reserve_decimals: int | None = 1

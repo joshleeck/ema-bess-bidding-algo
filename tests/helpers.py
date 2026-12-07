@@ -2,8 +2,14 @@
 
 import pandas as pd
 
+from src import rules as rule_config
 from src import timing
 from src.outages import PeriodicOutageRule, scheduled_events
+
+# Rules with and without room to charge for regulation (RC386, src/rules.py). Tests that depend on it pass one of
+# these, so they don't depend on the default.
+WITH_ROOM = rule_config.DEFAULT.replace(regulation_room_to_charge=True)
+NO_ROOM = rule_config.DEFAULT.replace(regulation_room_to_charge=False)
 
 # Three 500 MW plants. Every 6 hours from 1 Jul, one is out on a forced outage from 02:00 to 03:00, and the next
 # one on a planned outage from 04:00 to 05:00.

@@ -2,9 +2,8 @@ from functools import partial
 
 import pandas as pd
 import pytest
-from helpers import OUTAGE_RULES, PLANTS, outage_stacks, periods, prices_table
+from helpers import NO_ROOM, OUTAGE_RULES, PLANTS, WITH_ROOM, outage_stacks, periods, prices_table
 
-from src import rules as rule_config
 from src import timing
 from src.bidding import (average_day_plan, average_day_prices, hold_plan, price_for_shortages, projected_margin_mw,
                          tightness_mw)
@@ -110,15 +109,14 @@ def test_hold_plan_charges_once_then_holds_the_reserves_that_pay_most():
     # 9.23 / (0.922 x 0.5 h) = 20.03 MW in the first period, whose reserves only the starting 50 MWh backs (82.98 MW).
     # Regulation pays most ($16 against $12), up to its room to charge at 59.23 MWh: (95 - 59.23) / (0.922 x 0.5 h)
     # = 77.59 MW. Contingency takes the rest. Each is rounded down to 0.1 MW.
-    held = planned_mw(hold_plan(PAID_RESERVES, WINDOW))
+    held = planned_mw(hold_plan(PAID_RESERVES, WINDOW, rules=WITH_ROOM))
     assert held["Energy"].tolist() == [-20.03, 0.0]
     assert held["Regulation"].tolist() == [77.5, 77.5]
     assert held["Contingency Reserve"].tolist() == [5.3, 22.4]
 
 
 def test_hold_plan_holds_only_regulation_without_room_to_charge():
-    no_room = rule_config.DEFAULT.replace(regulation_room_to_charge=False)
-    held = planned_mw(hold_plan(PAID_RESERVES, WINDOW, rules=no_room))
+    held = planned_mw(hold_plan(PAID_RESERVES, WINDOW, rules=NO_ROOM))
     assert held["Regulation"].tolist() == [82.9, 100.0]
     assert held["Contingency Reserve"].tolist() == [0.0, 0.0]
 

@@ -17,7 +17,7 @@ The schedule is generated offline in a copy of EMA's competition workbook. The s
 
 The schedule models a 100 MW / 100 MWh battery, starting at 50 MWh SOC. SOC is constrained between 5 and 95 MWh throughout the schedule. The assumed 85% round-trip efficiency is split evenly between charging and discharging, giving approximately 92.20% efficiency in each direction. SOC changes account for each 30-minute trading period.
 
-Discharging and reserve commitments are jointly constrained by the 100 MW limit and must be supported by sufficient SOC for a full half-hour. Charging is not counted as SOC backing for reserve commitments. The model also leaves room below maximum SOC for possible downward Regulation activation. The schedule does not permit simultaneous charging and discharging in a period, and reserve quantities are rounded down to 0.1 MW precision.
+Discharging and reserve commitments are jointly constrained by the 100 MW limit and must be supported by sufficient SOC for a full half-hour. Charging is not counted as SOC backing for reserve commitments. The model does not leave room below maximum SOC for possible downward Regulation activation: EMA's FAQ 8 requires only that reserves be backed by the SOC above the 5% minimum. The schedule does not permit simultaneous charging and discharging in a period, and reserve quantities are rounded down to 0.1 MW precision.
 
 The optimization assumes the starting SOC and planned schedule. Actual cleared quantities, dispatch, and SOC may differ; the schedule generator cannot observe operational outcomes or re-optimize bids during the submission period. The competition's simplified evaluation assumes zero reserve activation, so the modeled reserve holding does not consume SOC, although the schedule still applies the reserve-backing constraint.
 
@@ -26,7 +26,8 @@ The optimization assumes the starting SOC and planned schedule. Actual cleared q
 - July–October time-of-day median prices are informative for November. This approach does not model changing market conditions, forecast net demand, known outages, generator offer stacks, or the probability and severity of scarcity.
 - The $0/MWh and $4,500/MWh offer prices are chosen as low/high offers within the competition's permitted range. Actual clearing depends on EMA's market-clearing process and applicable rules; these offers do not guarantee that a quantity will clear.
 - The full-month plan does not adapt to realized clearing prices, dispatch, or changes in SOC. Actual feasibility and revenue may therefore differ from the optimized plan.
-- The need to leave room for downward Regulation activation and the use of 0.1 MW reserve precision are conservative modeling interpretations. They should be checked against the final competition instructions.
+- Regulation is assumed not to need room below maximum SOC for downward activation. EMA has not said whether it applies this rule from the wider market rules (RC386). If it does, Regulation held while the battery is nearly full would be cut, and revenue would be much lower.
+- The use of 0.1 MW reserve precision is a conservative modeling interpretation. It and the Regulation assumption should be checked against the final competition instructions.
 - Any revenue calculated using projected prices or projected market outcomes is scenario analysis only and is not actual or guaranteed settlement revenue.
 
 ## Automation and human responsibilities

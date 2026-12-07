@@ -2,10 +2,9 @@ from functools import partial
 
 import pandas as pd
 import pytest
-from helpers import market_inputs, offers_table, prices_table
+from helpers import NO_ROOM, WITH_ROOM, market_inputs, offers_table, prices_table
 
 from src import battery
-from src import rules as rule_config
 from src.bids import bid_table
 from src.reference_strategies import all_in
 from src.scorecard import scorecard
@@ -51,9 +50,8 @@ def test_scorecard_scores_with_the_rules_given():
         return pd.concat([fill, bid_table(periods.iloc[1:], "Regulation", 1, 0.0, 100.0)], ignore_index=True)
 
     tests = {"window": ("2026-11-01 01:00", "2026-11-01 02:00")}
-    no_room = rule_config.DEFAULT.replace(regulation_room_to_charge=False)
-    checked = scorecard({"fill": fill_then_regulation}, prices, stacks, tests).loc["fill"]
-    unchecked = scorecard({"fill": fill_then_regulation}, prices, stacks, tests, rules=no_room).loc["fill"]
+    checked = scorecard({"fill": fill_then_regulation}, prices, stacks, tests, rules=WITH_ROOM).loc["fill"]
+    unchecked = scorecard({"fill": fill_then_regulation}, prices, stacks, tests, rules=NO_ROOM).loc["fill"]
     assert unchecked["window"] - checked["window"] == pytest.approx(100 * 20.0 * 0.5)  # the regulation held
     assert checked["most SOC breach periods in a test"] == 1
     assert unchecked["most SOC breach periods in a test"] == 0
