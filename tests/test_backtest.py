@@ -2,10 +2,9 @@ from functools import partial
 
 import pandas as pd
 import pytest
-from helpers import market_inputs, offers_table, prices_table
+from helpers import NO_ROOM, WITH_ROOM, market_inputs, offers_table, prices_table
 
 from src import battery
-from src import rules as rule_config
 from src.backtest import backtest, evaluate, summarise
 from src.bids import bid_table, no_bids
 from src.clearing import clear_market
@@ -102,16 +101,15 @@ def test_a_plan_made_without_room_to_charge_is_cut_if_that_is_checked():
     # regulation ($16) while filling up, rather than contingency ($12): a full battery can't hold regulation
     # (regulation_room_to_charge). A plan made with that rule is never cut, whether it's checked or not.
     prices = prices_table(energy=[100.0, 500.0, 200.0], primary=3.0, contingency=12.0, regulation=16.0)
-    without = rule_config.DEFAULT.replace(regulation_room_to_charge=False)
 
     def breaches(planned_with, scored_with):
         bids = perfect_foresight(prices, rules=planned_with)
         return summarise(evaluate(bids, prices, rules=scored_with))["SOC breach periods"]
 
-    assert breaches(rule_config.DEFAULT, rule_config.DEFAULT) == 0
-    assert breaches(rule_config.DEFAULT, without) == 0
-    assert breaches(without, without) == 0
-    assert breaches(without, rule_config.DEFAULT) == 1
+    assert breaches(WITH_ROOM, WITH_ROOM) == 0
+    assert breaches(WITH_ROOM, NO_ROOM) == 0
+    assert breaches(NO_ROOM, NO_ROOM) == 0
+    assert breaches(NO_ROOM, WITH_ROOM) == 1
 
 
 def test_invalid_bids_are_refused():
