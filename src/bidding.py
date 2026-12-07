@@ -1,5 +1,5 @@
-"""Our bidding strategies: plan for an average day (average_day_plan), and price its reserves for shortages where
-the market may run short (price_for_shortages).
+"""Our bidding strategies: plan for an average day (average_day_plan), or hold reserves at one SOC all month
+(hold_plan), and price the reserves for shortages where the market may run short (price_for_shortages).
 
 Like the reference strategies, each is a function strategy(history, periods) -> bid table, with its settings
 fixed by functools.partial. Their energy bids always clear, so we know what the battery will do, and its SOC,
@@ -21,10 +21,13 @@ from src.projection import reserve_requirements
 # price_for_shortages: a period may run short if its projected margin is under this (MW). Chosen on Jul-Aug with EMA's
 # own net demand forecast, where 4 of the 20 periods projected under 150 MW ran short, and none of the 27 projected at
 # 150-250 MW did. Our forecast (bid_forecasts) projects the margin more closely, so 150 MW is now on the safe side
-# (notebook strategies/02, section 2).
+# (notebook strategies/02, section 2). Strategy 03 uses 116 MW, the same break-even rule applied to our forecast.
 MAY_RUN_SHORT_MW = 150.0
 # There, the reserves are offered just under the lowest shortfall price, primary's $750, instead of at $0.00.
 SHORTAGE_OFFER_PRICE = SHORTFALL_PENALTIES["Primary Reserve"] - 0.01
+# hold_plan: the least SOC that backs 100 MW of reserves for a whole period (FAQ 8), 59.23 MWh. Any more would only
+# leave less room to charge, which regulation needs (RC386).
+HOLD_SOC_MWH = battery.SOC_MIN_MWH + battery.POWER_MW * battery.PERIOD_HOURS / battery.DISCHARGE_EFFICIENCY
 
 
 def average_day_plan(history, periods, forecasts=None, rules=None):
@@ -60,6 +63,23 @@ def average_day_prices(history, periods):
     """
     median = history.groupby("period")[[f"{key}_price" for key in PRODUCTS.values()]].median()
     return median.loc[timing.trading_period(periods)]
+
+
+def hold_plan(history, periods, rules=None):
+    """Hold reserves in every period, and trade no energy after the first.
+
+    1. Charge once, in the first period, from the starting SOC to HOLD_SOC_MWH, which backs 100 MW of reserves.
+    2. Hold the reserves that pay most at typical prices (average_day_prices), around that energy (best_schedule).
+       With room to charge (RC386, a setting in src/rules.py), that is regulation up to its limit at that SOC,
+       and contingency for the rest.
+    Bids always clear (schedule_bids), so the SOC is known without seeing any outcome.
+    """
+    active = rules or rule_config.DEFAULT
+    timing.check_increasing(periods)
+    energy_mw = np.zeros(len(periods))
+    energy_mw[0] = -(HOLD_SOC_MWH - battery.SOC_START_MWH) / (battery.CHARGE_EFFICIENCY * battery.PERIOD_HOURS)
+    prices = average_day_prices(history, periods)
+    return schedule_bids(periods, best_schedule(prices, energy_mw, rules=active), rules=active)
 
 
 def is_shortage(history):
