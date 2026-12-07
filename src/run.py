@@ -1,4 +1,5 @@
-"""Create the EMA submission workbook using the notebook 06 average-day baseline."""
+"""Create the EMA submission workbook with strategy 02: the average-day plan, with its reserves priced for shortages
+(price_for_shortages in src/bidding.py, notebooks/strategies/02)."""
 
 import argparse
 from copy import copy
@@ -8,9 +9,9 @@ import pandas as pd
 from openpyxl import load_workbook
 
 from src import timing
-from src.bidding import average_day_plan
+from src.bidding import price_for_shortages
 from src.bids import PRODUCTS, TEMPLATE_KEYS, to_template, validate_bids
-from src.data_loading import DATA, TEMPLATE, available_prices, load_forecasts, load_prices
+from src.data_loading import ALL_STACKS, DATA, TEMPLATE, available_prices, bid_forecasts, load_prices, load_stacks
 
 NOVEMBER_START = pd.Timestamp("2026-11-01", tz=timing.TZ)
 DECEMBER_START = pd.Timestamp("2026-12-01", tz=timing.TZ)
@@ -125,12 +126,17 @@ def write_submission_workbook(bids, periods, template_path=TEMPLATE, output_path
 
 
 def generate_submission(template_path=TEMPLATE, output_path=OUTPUT):
-    """Build the November schedule from gate-closure-available training prices and save the workbook."""
-    periods = november_periods(load_forecasts())
+    """Bid for November with strategy 02, as notebook strategies/02 does, and save the workbook.
+
+    Every bid uses only what was published by its period's gate closure: the prices and offer stacks published by
+    the first one, and its period's own forecasts (bid_forecasts).
+    """
+    forecasts = bid_forecasts()
+    periods = november_periods(forecasts)
     history = available_prices(load_prices(), periods[0])
     if history.empty:
         raise ValueError("no training clearing prices were available by the first November gate closure")
-    bids = average_day_plan(history, periods)
+    bids = price_for_shortages(history, periods, forecasts=forecasts, stacks=load_stacks(ALL_STACKS))
     return write_submission_workbook(bids, periods, template_path, output_path)
 
 
@@ -140,7 +146,7 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, default=OUTPUT, help="path for the populated workbook")
     args = parser.parse_args(argv)
     output_path = generate_submission(args.template, args.output)
-    print(f"Created the November average-day bidding schedule: {output_path}")
+    print(f"Created the November bidding schedule (strategy 02): {output_path}")
 
 
 if __name__ == "__main__":
