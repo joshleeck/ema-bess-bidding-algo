@@ -26,6 +26,8 @@ The tests cover different days, so compare rows within a column. When a notebook
 
 Notebook 02 also scores 4–31 Oct, which has EMA's biggest event (12–13 Oct), cleared again with EMA's October offers: the average-day plan earns \$2,078,238, and with reserves priced for shortages \$2,148,210 (+\$70.0k). Notebook 03 scores it too: hold earns \$2,005,751, and hold priced for shortages \$2,086,437 (+\$8.2k on the plan).
 
+We submit strategy 02 (`src/run.py`, since 8 Dec): it earns the most on 4–31 Oct and in projected November, though strategy 01 earns \$11.7k more over 1 Sep – 3 Oct.
+
 The bids and the projected market use our net demand forecast ([notebook 10](../10_forecasting_net_demand.ipynb)), so November's numbers differ from earlier versions of this table, and so do strategy 02's. Since 7 Dec, the strategies also plan without room to charge (below), so every row but all regulation differs from earlier versions. The version that planned for it is in the git history (commit 11f2a00).
 
 Before EMA's FAQ, this table also had tests at fixed prices, and with and without RC386's SOC limits on reserves. That version is in the git history (commit f2dd7c4).

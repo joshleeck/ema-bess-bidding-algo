@@ -165,11 +165,11 @@ The delayed historical offer stack training data is split across two parts. **Th
 
 ## Strategy Description
 
-The selected submission strategy is the plain `average_day_plan()` baseline from notebook 06, without its optional tight-market rule. It estimates each product's price from the historical median for the same half-hour of the day, then jointly optimizes energy and reserve quantities over the submission horizon. The full methodology, assumptions, operating constraints and automation boundary are documented in [`docs/strategy.md`](docs/strategy.md).
+The submission uses strategy 02 (`price_for_shortages()` in `src/bidding.py`, [notebook strategies/02](notebooks/strategies/02_price_for_shortages.ipynb)): the average-day plan (`average_day_plan()`, without its optional tight-market rule), with its reserves priced for shortages. It estimates each product's price from the historical median for the same half-hour of the day, then jointly optimizes energy and reserve quantities over the submission horizon. Where a half-hour's projected capacity margin is under 150 MW, it offers that half-hour's reserves at $749.99/MWh, just under the lowest shortfall price, instead of $0/MWh. The full methodology, assumptions, operating constraints and automation boundary are documented in [`docs/strategy.md`](docs/strategy.md).
 
 ### Methodology
 
-The linear program maximizes scheduled revenue at those historical median prices while respecting modeled SOC, power and reserve-backing limits. The resulting schedule is converted into one price band per active product: charging at $4,500/MWh and discharging/reserves at $0/MWh. The November forecast file is used to establish the required period coverage, but its forecast values, projected prices and projected market outcomes are not inputs to this baseline's bidding decisions.
+The linear program maximizes scheduled revenue at those historical median prices while respecting modeled SOC, power and reserve-backing limits. The resulting schedule is converted into one price band per active product: charging at $4,500/MWh, and discharging and reserves at $0/MWh, except the reserves priced for shortages. Each half-hour's margin is projected from what was published by its gate closure: its own net demand forecasts (`bid_forecasts()`), the outages predicted by schedules fitted on the published offer stacks (`project_outage_mw()`), and the reserve requirements' clock (`reserve_requirements()`); see Timing and No-Lookahead Compliance below. In November, 11 half-hours are priced, all on 19 November. Projected prices and market outcomes only score strategies; they are never inputs to the bids.
 
 ## Timing and No-Lookahead Compliance
 
