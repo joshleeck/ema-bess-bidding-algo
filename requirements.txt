@@ -1,4 +1,4 @@
-# Python 3.12 (see .python-version). Install with: python -m pip install -r requirements.txt
+# Python 3.12. Install with: python -m pip install -r requirements.txt
 
 # Runtime dependencies only; no test suite is bundled.
 numpy==2.5.5

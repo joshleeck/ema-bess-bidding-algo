@@ -39,7 +39,7 @@ The following sections describe the setup for the code and the submission detail
 
 ## Setup and data
 
-Use Python 3.12 (specified in `.python-version`) and install the exact package versions pinned in `requirements.txt`. Run the commands below from the repository root.
+Use Python 3.12 and install the exact package versions pinned in `requirements.txt`. Run the commands below from the repository root.
 
 ### Windows (PowerShell)
 
