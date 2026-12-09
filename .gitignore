@@ -9,3 +9,6 @@ data/raw/
 # Python and pytest caches
 __pycache__/
 .pytest_cache/
+
+# PyCharm project files
+.idea/
