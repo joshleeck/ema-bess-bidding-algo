@@ -99,4 +99,4 @@ The code writes the bidding schedule for submission in `output/BESS_Competition_
 
 ## Strategy write-up
 
-See [`output/strategy.md`](output/strategy.md) for details on the strategy.
+See [`docs/strategy.md`](docs/strategy.md) for details on the strategy.
