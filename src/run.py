@@ -1,5 +1,5 @@
-"""Create the EMA submission workbook with strategy 02: the average-day plan, with its reserves priced for shortages
-(price_for_shortages in src/bidding.py, notebooks/strategies/02)."""
+"""Create the EMA submission workbook for Average Day Plan + Pricing for Shortages: the average-day plan with reserves
+priced for shortages (price_for_shortages in src/bidding.py)."""
 
 import argparse
 from copy import copy
@@ -11,12 +11,12 @@ from openpyxl import load_workbook
 from src import timing
 from src.bidding import price_for_shortages
 from src.bids import PRODUCTS, TEMPLATE_KEYS, to_template, validate_bids
-from src.data_loading import ALL_STACKS, DATA, TEMPLATE, available_prices, bid_forecasts, load_prices, load_stacks
+from src.data_loading import DATA, TEMPLATE, available_prices, bid_forecasts, load_prices, load_stacks
 
 NOVEMBER_START = pd.Timestamp("2026-11-01", tz=timing.TZ)
 DECEMBER_START = pd.Timestamp("2026-12-01", tz=timing.TZ)
 SUBMISSION_SHEET = "Bid Submission"
-OUTPUT = DATA.parent / "output" / "BESS_Competition_Template_Average_Day_Plan.xlsx"
+OUTPUT = DATA.parent / "output" / "BESS_Competition_Template_Submission.xlsx"
 TEMPLATE_COLUMNS = TEMPLATE_KEYS + [
     column for band in range(1, 11)
     for column in (f"Price {band} ($/MWh)", f"Quantity {band} (MW)")
@@ -24,7 +24,7 @@ TEMPLATE_COLUMNS = TEMPLATE_KEYS + [
 
 
 def november_periods(forecasts):
-    """Return all 1,440 November 2026 periods, requiring a complete gate-eligible forecast calendar."""
+    """Return all 1,440 November 2026 periods with forecasts available by each period's gate closure."""
     november = forecasts.loc[
         forecasts["period_sgt"].ge(NOVEMBER_START) & forecasts["period_sgt"].lt(DECEMBER_START)
     ].sort_values("period_sgt")
@@ -126,17 +126,19 @@ def write_submission_workbook(bids, periods, template_path=TEMPLATE, output_path
 
 
 def generate_submission(template_path=TEMPLATE, output_path=OUTPUT):
-    """Bid for November with strategy 02, as notebook strategies/02 does, and save the workbook.
+    """Generate the full November Average Day Plan + Pricing for Shortages workbook using each period's gate-eligible
+    forecasts.
 
-    Every bid uses only what was published by its period's gate closure: the prices and offer stacks published by
-    the first one, and its period's own forecasts (bid_forecasts).
+    The historical prices and offer stacks are limited to those published by the first period's gate closure.
+    Forecasts are limited separately to each target period's gate closure, so this models rolling decisions, not a
+    static workbook finalized once before November.
     """
     forecasts = bid_forecasts()
     periods = november_periods(forecasts)
     history = available_prices(load_prices(), periods[0])
     if history.empty:
         raise ValueError("no training clearing prices were available by the first November gate closure")
-    bids = price_for_shortages(history, periods, forecasts=forecasts, stacks=load_stacks(ALL_STACKS))
+    bids = price_for_shortages(history, periods, forecasts=forecasts, stacks=load_stacks())
     return write_submission_workbook(bids, periods, template_path, output_path)
 
 
@@ -146,7 +148,8 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, default=OUTPUT, help="path for the populated workbook")
     args = parser.parse_args(argv)
     output_path = generate_submission(args.template, args.output)
-    print(f"Created the November bidding schedule (strategy 02): {output_path}")
+    print("Forecasts are gated per target period; confirm EMA permits rolling decisions before submitting.")
+    print(f"Created the Average Day Plan + Pricing for Shortages submission workbook: {output_path}")
 
 
 if __name__ == "__main__":

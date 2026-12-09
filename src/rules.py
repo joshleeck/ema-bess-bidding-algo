@@ -1,12 +1,11 @@
-"""Rules EMA hasn't confirmed, in one place, so each can be changed or turned off cleanly.
+"""Rules in one place, so each can be changed or turned off cleanly.
 
 EMA's FAQ and its timestamp email (Dec 2026) settled most of the rules we used to keep here. Those are now
-fixed in the code (README, "Rules EMA Has Confirmed"). The ones left come from the wider market rules, which
-EMA hasn't said it applies (README, "Rules EMA Hasn't Confirmed").
+fixed in the code. The ones left come from the wider market rules.
 
 To test other settings without changing the defaults, pass a Rules instance:
 
-    custom = rules.DEFAULT.replace(regulation_room_to_charge=True, reserve_decimals=6)
+    custom = rules.DEFAULT.replace(reserve_decimals=6)
 
 To change the project-wide default, edit the defaults on `Rules` below.
 """
@@ -16,13 +15,7 @@ from dataclasses import dataclass, replace
 
 @dataclass(frozen=True)
 class Rules:
-    """Settings for the rules EMA hasn't confirmed."""
-
-    # RC386 (Appendix 6D, D.19A.4): regulation can be called downwards, so the battery also needs room to charge
-    # below SOC max, and a full battery can't hold regulation (battery.reserve_limits). EMA's FAQ 8 mentions only
-    # the 5 % minimum, so we submit without it (our choice, 7 Dec 2026). If EMA does check it, it cuts the
-    # regulation that has no room to charge.
-    regulation_room_to_charge: bool = False
+    """Settings for the rules."""
 
     # Decimal places allowed for reserve MW (Chapter 6, 5.3.5 & 5.4.6). None turns the check off.
     reserve_decimals: int | None = 1

@@ -5,8 +5,7 @@ table ({key}_mw; energy is + when discharging and - when charging).
 - best_schedule: prices -> the best schedule.
 - schedule_bids: a schedule -> a bid table that always clears.
 
-Where the prices come from is up to the caller: the actual prices (perfect_foresight) or a forecast
-(our strategy in bidding.py).
+The strategy supplies historical time-of-day median prices from `src/bidding.py`.
 """
 
 import numpy as np
@@ -18,30 +17,19 @@ from src import battery
 from src import rules as rule_config
 from src.bids import MAX_PRICE, MIN_PRICE, RESERVES, bid_table
 
-# Bid prices that always cleared in the training data, so a planned schedule is what actually happens:
-# charge at the highest price allowed (FAQ 14), far above any price seen (max ~$2,058), and discharge or hold
-# reserve at the lowest, $0.00 (every price seen is positive).
-# If the market is cleared again with our bids (clear_market), and the plants can't cover both demand and
-# our charging, our charging bid sets the energy price. So would any price that always clears. What
-# protects us is not charging when tight (average_day_plan).
+# Charge at the highest permitted price and offer discharging and reserves at $0.00 (unless in anticipation of
+# shortage), so the planned quantities clear under the strategy's price assumptions.
 ALWAYS_CHARGE, ALWAYS_CLEAR = MAX_PRICE, MIN_PRICE
 _UNSET = object()
 
 
-def best_schedule(prices, energy_mw=None, rules=None, initial_soc=None, terminal_soc=None):
+def best_schedule(prices, energy_mw=None):
     """The schedule that would earn the most if `prices` turned out to be the actual prices.
 
     It solves one linear program over all the periods, within EMA's limits: energy (charging counts as negative)
     and reserves within 100 MW, and SOC behind all the reserves (battery.reserve_limits). If `energy_mw` is
-    given, the energy is fixed and only the reserves are chosen. `initial_soc` overrides the starting SOC, and
-    `terminal_soc` fixes the SOC at the end of the schedule when supplied.
+    given, the energy is fixed and only the reserves are chosen. SOC starts at battery.SOC_START_MWH.
     """
-    active = rules or rule_config.DEFAULT
-    initial_soc = battery.SOC_START_MWH if initial_soc is None else initial_soc
-    if not battery.SOC_MIN_MWH <= initial_soc <= battery.SOC_MAX_MWH:
-        raise ValueError(f"initial_soc must be between {battery.SOC_MIN_MWH} and {battery.SOC_MAX_MWH} MWh")
-    if terminal_soc is not None and not battery.SOC_MIN_MWH <= terminal_soc <= battery.SOC_MAX_MWH:
-        raise ValueError(f"terminal_soc must be between {battery.SOC_MIN_MWH} and {battery.SOC_MAX_MWH} MWh")
     n = len(prices)
     if n == 0:
         raise ValueError("needs at least one period")
@@ -57,12 +45,12 @@ def best_schedule(prices, energy_mw=None, rules=None, initial_soc=None, terminal
     eye, zeros = sparse.identity(n), sparse.csr_matrix((n, n))
     previous = sparse.eye(n, k=-1)  # picks SOC[t-1]; before the first period, SOC is soc_start
     soc_start = np.zeros(n)
-    soc_start[0] = initial_soc
+    soc_start[0] = battery.SOC_START_MWH
     # discharge - charge + reserves <= 100 MW, every period (FAQ 11-12)
     constraints = [sparse.hstack([-eye, eye, eye, eye, eye, zeros])]
     limits = [np.full(n, battery.POWER_MW)]
     # MWh the reserves need - start x SOC[t-1] - end x SOC[t] <= constant, every period
-    for mwh_per_mw, start, end, constant in battery.reserve_limits(active.regulation_room_to_charge):
+    for mwh_per_mw, start, end, constant in battery.reserve_limits():
         constraints.append(sparse.hstack([zeros, zeros, *[mwh * eye for mwh in mwh_per_mw],
                                           -start * previous - end * eye]))
         limits.append(start * soc_start + constant)
@@ -70,8 +58,6 @@ def best_schedule(prices, energy_mw=None, rules=None, initial_soc=None, terminal
     soc_balance = sparse.hstack([-hours * charge_eff * eye, hours / discharge_eff * eye,
                                  zeros, zeros, zeros, eye - previous])
     bounds = [(0, battery.POWER_MW)] * (5 * n) + [(battery.SOC_MIN_MWH, battery.SOC_MAX_MWH)] * n
-    if terminal_soc is not None:
-        bounds[-1] = (terminal_soc, terminal_soc)
     if energy_mw is not None:  # each charge and discharge can only be what's given
         given = np.concatenate([-np.minimum(energy_mw, 0), np.maximum(energy_mw, 0)])
         bounds[:2 * n] = zip(given, given)
@@ -89,8 +75,8 @@ def best_schedule(prices, energy_mw=None, rules=None, initial_soc=None, terminal
     charge, discharge = charge.round(6), discharge.round(6)
     # The LP can charge and discharge at once. That wastes energy, but buys more of it without raising SOC, and
     # makes room for more reserve (charging counts as negative). It pays only if the energy price is below $0, or
-    # a reserve pays more than energy: no period of Jul-Oct or projected November has either. The market doesn't
-    # allow it (FAQ 12), and the net MW wouldn't match the planned SOC, so just stop.
+    # a reserve pays more than energy. The market doesn't allow it (FAQ 12), and the net MW wouldn't match the
+    # planned SOC, so need to catch this.
     if (np.minimum(charge, discharge) > 1e-6).any():
         raise ValueError("the best schedule charges and discharges in the same period")
     schedule = {"energy_mw": discharge - charge if energy_mw is None else np.asarray(energy_mw, dtype=float)}
