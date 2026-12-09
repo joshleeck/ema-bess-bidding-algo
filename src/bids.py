@@ -9,7 +9,7 @@ In code, bids have one row per price band, with columns:
 The template's "Bid Submission" sheet holds the same bids with one row per period and product, and
 the bands side by side (Price 1, Quantity 1, ..., Price 10, Quantity 10).
 
-Settings for the offer rules EMA hasn't confirmed (reserve MW decimals, whole cents) live in src/rules.py.
+Settings for the offer rules live in src/rules.py.
 """
 
 import numpy as np
@@ -43,17 +43,11 @@ def bid_table(period_sgt, product, band, price, mw):
     return bids[bids["mw"] != 0].reset_index(drop=True)
 
 
-def no_bids(period_sgt):
-    """An empty bid table for the periods in `period_sgt` (bid_table leaves out 0 MW bands). Clearing the market
-    with it gives the market without us."""
-    return bid_table(period_sgt, "Energy", 1, 0.0, 0.0)
-
-
 def validate_bids(bids, reserve_decimals=_UNSET, skip=None, rules=None):
     """Check bids against the offer rules. Returns a list of breaches; an empty list means valid.
 
-    The rules come from the template's Instructions sheet and EMA's FAQ, plus a few from the Market Rules (RC383
-    and Chapter 6) that EMA hasn't confirmed. Those are set by `rules` (default: src/rules.py DEFAULT), or
+    The rules come from the template's Instructions sheet, EMA's FAQ, and from the Market Rules (RC383
+    and Chapter 6). Those are set by `rules` (default: src/rules.py DEFAULT), or
     directly with `reserve_decimals` (None turns the check off) or `skip`.
     """
     active = rules or rule_config.DEFAULT
@@ -111,8 +105,7 @@ def validate_bids(bids, reserve_decimals=_UNSET, skip=None, rules=None):
 def to_template(bids):
     """Bid table -> the template's "Bid Submission" layout.
 
-    Only (period, product) pairs that have bids get a row; filling in the empty rows is left to
-    whoever writes the submission file.
+    Only (period, product) pairs that have bids get a row.
     """
     times = timing.to_sgt(bids["period_sgt"])
     keyed = bids.assign(**{

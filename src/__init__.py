@@ -1,1 +1,1 @@
-"""BESS bidding algorithm and backtesting code. See the README for what each module does."""
+"""Average Day Plan + Pricing for Shortages and its EMA submission-workbook generator."""

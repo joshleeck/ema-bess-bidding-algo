@@ -1,6 +1,6 @@
 """Extract, fit and project generator outages from historical offer stacks and pre-dispatch forecasts.
 
-EMA's synthetic outage generator has two parts (notebook 09):
+We had deduced the synthetic outage generator has two parts:
 1. Scheduled full outages (`forced` and `planned`), which follow exact periodic rules from 1 Jul 2026 onwards:
    fixed intervals, fixed durations, and deterministic modular steps over the 26 CCGT plants.
 2. Short partial `derated` spells (~3 % of outage MWh), which start at irregular times and leave a plant with
@@ -8,9 +8,9 @@ EMA's synthetic outage generator has two parts (notebook 09):
 
 Low-level helpers (`plant_periods`, `plant_capacities`, `outage_spells`, `outage_events`) turn offer stacks into
 auditable tables. `fit_periodic_rule` and `fit_outage_schedule` recover the periodic rules from a training
-window with no hardcoded dates or plant IDs. High-level projections (`scheduled_events`,
-`scheduled_available_mw`, `scheduled_outage_mw`, `project_outage_mw`) project outages arbitrarily far ahead from
-the fitted schedule, and optionally add ongoing deratings observed by gate closure.
+window with no hardcoded dates or plant IDs. High-level outage projections (`scheduled_events`,
+`scheduled_available_mw`, `scheduled_outage_mw`) project outages arbitrarily far ahead from the fitted schedule.
+`project_outage_mw` in `src.projection` can also add ongoing deratings observed by gate closure.
 """
 
 from dataclasses import dataclass
@@ -22,7 +22,7 @@ from src import timing
 from src.data_loading import available_stacks
 
 TOLERANCE = 0.01  # MW. EMA's MW have 3 decimals.
-# EMA's simulation starts on 1 Jul: the 3-30 Jun offer stacks are a copy of 1-28 Jul (notebook 09, section 1).
+# Simulation starts on 1 Jul: the 3-30 Jun offer stacks are a copy of 1-28 Jul.
 SIMULATION_START = pd.Timestamp("2026-07-01", tz=timing.TZ)
 
 
@@ -237,36 +237,3 @@ def issued_outage_mw(forecasts):
                      name="outage_mw")
 
 
-def known_outage_mw(forecasts, times):
-    """The total MW out at each of `times`: the `known_outage_mw_at_issue` of the latest forecast in `forecasts`
-    issued at or before it. A forecast's known outage is the MW out when it was issued, whichever period it is
-    for. With each period's start as `times`, this is the MW out in each period (scoring only: the projection
-    uses it with load_forecasts(cutoff=pd.Timedelta(0))). Returns a Series indexed by time."""
-    out_mw = issued_outage_mw(forecasts).reindex(timing.to_sgt(times), method="ffill").rename_axis("period_sgt")
-    if out_mw.isna().any():
-        raise ValueError("no forecast issued by the start of the first period, so its MW out is unknown")
-    return out_mw
-
-
-def project_outage_mw(periods, capacities, rules, forecasts=None, cutoff=timing.GATE_CLOSURE):
-    """Project total MW out in `periods`: the deterministic `rules`, plus any unscheduled derating at cutoff.
-
-    With `forecasts=None`, returns `scheduled_outage_mw(periods, capacities, rules)`, which needs no live
-    forecasts and works arbitrarily far ahead.
-    With `forecasts` (such as `load_forecasts()`), each forecast's `known_outage_mw_at_issue` is compared with
-    the scheduled outage at its `issue_time_sgt` to isolate any active unscheduled derating. The latest
-    derating observed at or before `period - cutoff` is added to `scheduled_outage_mw`.
-    """
-    times = timing.to_sgt(periods)
-    scheduled = scheduled_outage_mw(times, capacities, rules)
-    if forecasts is None:
-        return scheduled
-
-    issued = issued_outage_mw(forecasts)
-    scheduled_at_issue = scheduled_outage_mw(issued.index, capacities, rules).to_numpy()
-    unscheduled_at_issue = (issued - scheduled_at_issue).clip(lower=0.0)
-    unscheduled_at_issue = unscheduled_at_issue.where(unscheduled_at_issue > TOLERANCE, 0.0)
-    unscheduled = unscheduled_at_issue.reindex(times - cutoff, method="ffill")
-    if unscheduled.isna().any():
-        raise ValueError("no forecast issued by the cutoff of the first period")
-    return (scheduled + unscheduled.to_numpy()).rename("outage_mw")
